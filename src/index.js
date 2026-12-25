@@ -405,8 +405,8 @@ async function invalidateFormerDiscordMembers(guild) {
   try {
     members = await guild.members.fetch();
   } catch (error) {
-    console.error('Could not verify existing Discord membership before access sync; former-member approvals were not changed: ' + error.message);
-    throw error;
+    console.error('Could not verify existing Discord membership before access sync; fresh-entry enforcement remains active for future joins: ' + error.message);
+    return 0;
   }
   const former = db.prepare("SELECT user_id FROM clan_applications WHERE status!='left_server'").all()
     .filter(row => !members.has(row.user_id));
@@ -1375,6 +1375,15 @@ async function logDepartingGuildMember(member) {
     .setTitle('🚪 Discord member left · approval invalidated')
     .setDescription('**Member:** ' + (member.user?.tag || member.id) + '\\n**User ID:** `' + member.id + '`\\n**Left:** ' + formatRaidDate(leftAt) + '\\n**Previous status:** ' + status + '\\n**On return:** A new application and fresh crown-admin approval are mandatory.')
     .setFooter({ text: 'TDCC · Arrivals · Departure log' });
+  if (application?.application_message_id) {
+    const oldApplicationMessage = await arrivals.messages.fetch(application.application_message_id).catch(() => null);
+    if (oldApplicationMessage) {
+      const voidedEmbed = new EmbedBuilder().setColor(0x7F8C8D)
+        .setTitle('Application voided · applicant left Discord')
+        .setDescription('**Member:** <@' + member.id + '>\\nThe member left the TDCC Discord server. This application is no longer valid; a new form and fresh crown-admin approval are required on return.');
+      await oldApplicationMessage.edit({ embeds: [voidedEmbed], components: [] }).catch(() => {});
+    }
+  }
   const message = await arrivals.send({ embeds: [embed] });
   db.prepare('UPDATE clan_applications SET leave_message_id=? WHERE user_id=?').run(message.id, member.id);
   console.log('Member departure logged and TDCC approval invalidated: ' + (member.user?.tag || member.id) + '; previous status: ' + status + '.');
