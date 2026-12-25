@@ -1259,6 +1259,27 @@ async function refreshServerInfoPanels(guild) {
   if (current) await upsertServerInfoMessage(current, 'server_current_panel_message_id', serverInfoEmbed('current'));
   if (next) await upsertServerInfoMessage(next, 'server_next_panel_message_id', serverInfoEmbed('next'));
 }
+let sessionExpiryCheckRunning = false;
+async function expireDueRaidSession(guild) {
+  if (sessionExpiryCheckRunning) return false;
+  sessionExpiryCheckRunning = true;
+  try {
+    const session = getActiveRaidSession();
+    if (!session?.planned_end_at || new Date(session.planned_end_at).getTime() > Date.now()) return false;
+    const now = new Date().toISOString();
+    const openRaids = db.prepare("SELECT id FROM raids WHERE session_id=? AND status='open'").all(session.id);
+    db.prepare("UPDATE raid_sessions SET status='ended',ended_at=? WHERE id=? AND status='active'").run(now, session.id);
+    db.prepare("UPDATE raids SET status='resolved',resolved_at=?,resolved_by='system:scheduled-end' WHERE session_id=? AND status='open'").run(now, session.id);
+    for (const raid of openRaids) await refreshRaidMessage(raid.id);
+    await syncRaidResponseMembers(guild);
+    await ensureRaidPanel(guild);
+    await refreshServerInfoPanels(guild);
+    console.log('Current game session #' + session.id + ' on server ' + session.server + ' ended automatically at its planned end time.');
+    return true;
+  } finally {
+    sessionExpiryCheckRunning = false;
+  }
+}
 async function configureCommunityChannelAccess(guild, accessRoles, botRoles) {
   const clean = value => normalizeChannelName(value).replace(/[^a-z0-9]/g, '');
   const directAliases = new Set([
@@ -1944,6 +1965,7 @@ async function handleCommand(i) {
 
   if (cmd === 'raid-session-start') {
     if (!(await hasAnyRole(i, staffNames)) && !isCrownAdmin(commandMember)) return i.reply({ ephemeral: true, content: 'Only crown admins, server Administrators, Leaders or Officers can start a game session.' });
+    await expireDueRaidSession(i.guild);
     const existing = getActiveRaidSession();
     if (existing) return i.reply({ ephemeral: true, content: 'A game session is already active on server ' + existing.server + '. End it with /raid-session-end before starting another.' });
     const server = i.options.getString('server').trim();
@@ -2570,6 +2592,13 @@ client.once(Events.ClientReady, async c => {
     await ensureClanApplicationInfrastructure(guild);
     await ensureRaidPanel(guild);
     await refreshAllPanels();
+    await expireDueRaidSession(guild);
+    const expiryTimer = setInterval(() => {
+      expireDueRaidSession(guild).catch(error =>
+        console.error('Scheduled current-server expiration failed: ' + error.message)
+      );
+    }, 30_000);
+    expiryTimer.unref?.();
   } catch (error) {
     console.error('Erro na configuração inicial TDCC:', error);
   }
