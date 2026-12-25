@@ -1772,6 +1772,181 @@ client.on(Events.InteractionCreate, async i => {
   try {
     if (i.isChatInputCommand()) return await handleCommand(i);
 
+    if (i.isButton() && i.customId === 'tdcc_apply_open') {
+      if (!i.guild) return i.reply({ ephemeral: true, content: 'This form is only available in the TDCC server.' });
+      const member = await i.guild.members.fetch(i.user.id);
+      const pendingRole = i.guild.roles.cache.find(role => role.name === 'TDCC Pending');
+      if (!pendingRole || !member.roles.cache.has(pendingRole.id)) return i.reply({ ephemeral: true, content: 'Your account is not awaiting TDCC approval. If this is a mistake, contact a Leader.' });
+      const existing = db.prepare('SELECT status FROM clan_applications WHERE user_id=?').get(i.user.id);
+      if (existing?.status === 'pending') return i.reply({ ephemeral: true, content: 'Your application is already waiting for review. A Leader/admin will contact you after a decision.' });
+      const modal = new ModalBuilder().setCustomId('tdcc_clan_application').setTitle('TDCC clan application');
+      const gameUsername = new TextInputBuilder().setCustomId('game_username').setStyle(TextInputStyle.Short).setRequired(true).setMinLength(2).setMaxLength(100).setPlaceholder('Your exact Rob Run username');
+      const countryMenu = new StringSelectMenuBuilder().setCustomId('country').setPlaceholder('Choose your country flag').setRequired(true)
+        .addOptions(applicationCountries.map(item => ({ label: item.label, value: item.value, emoji: item.emoji })));
+      const otherCountry = new TextInputBuilder().setCustomId('other_country').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(80).setPlaceholder('Only if you selected Other');
+      const languageMenu = new StringSelectMenuBuilder().setCustomId('language').setPlaceholder('Choose the language you prefer').setRequired(true)
+        .addOptions(applicationLanguages.map(item => ({ label: item.label, value: item.value, emoji: item.emoji })));
+      const aboutYou = new TextInputBuilder().setCustomId('about_you').setStyle(TextInputStyle.Paragraph).setRequired(true).setMinLength(20).setMaxLength(900).setPlaceholder('Your experience, why you want to join TDCC and when you usually play.');
+      modal.addLabelComponents(
+        new LabelBuilder().setLabel('Rob Run username').setTextInputComponent(gameUsername),
+        new LabelBuilder().setLabel('Country').setDescription('Select the flag for your country. Choose Other if it is not listed.').setStringSelectMenuComponent(countryMenu),
+        new LabelBuilder().setLabel('Other country').setDescription('Fill this only when you selected Other above. It will create a country-role request for an admin.').setTextInputComponent(otherCountry),
+        new LabelBuilder().setLabel('Preferred language').setStringSelectMenuComponent(languageMenu),
+        new LabelBuilder().setLabel('About you').setDescription('Tell us about your experience, motivation and availability.').setTextInputComponent(aboutYou)
+      );
+      return i.showModal(modal);
+    }
+
+    if (i.isModalSubmit() && i.customId === 'tdcc_clan_application') {
+      if (!i.guild) return i.reply({ ephemeral: true, content: 'This form is only available in the TDCC server.' });
+      await i.deferReply({ ephemeral: true });
+      const member = await i.guild.members.fetch(i.user.id);
+      const pendingRole = i.guild.roles.cache.find(role => role.name === 'TDCC Pending');
+      if (!pendingRole || !member.roles.cache.has(pendingRole.id)) return i.editReply({ content: 'Your account is no longer waiting for TDCC approval.' });
+      const existing = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(i.user.id);
+      if (existing?.status === 'pending') return i.editReply({ content: 'Your application is already waiting for review.' });
+      const value = id => i.fields.getTextInputValue(id).trim();
+      const gameUsername = value('game_username');
+      const selectedCountry = i.fields.getStringSelectValues('country')[0];
+      const otherCountryName = value('other_country').replace(/[\\r\\n]+/g, ' ').trim().slice(0, 80);
+      const language = i.fields.getStringSelectValues('language')[0];
+      const aboutYou = value('about_you');
+      if (!applicationCountries.some(item => item.value === selectedCountry)) return i.editReply({ content: 'Please select a valid country.' });
+      if (!applicationLanguages.some(item => item.value === language)) return i.editReply({ content: 'Please select a preferred language.' });
+      if (selectedCountry === 'Other' && otherCountryName.length < 2) return i.editReply({ content: 'You selected Other. Please enter your country name in the Other country field.' });
+      const country = selectedCountry === 'Other' ? otherCountryName : selectedCountry;
+      const { arrivals } = getClanApplicationChannels(i.guild);
+      if (!arrivals) return i.editReply({ content: 'The arrivals channel is unavailable. Please contact a Leader.' });
+      if (existing?.application_message_id) {
+        const oldMessage = await arrivals.messages.fetch(existing.application_message_id).catch(() => null);
+        if (oldMessage) await oldMessage.edit({ components: [] }).catch(() => {});
+      }
+      const submittedAt = new Date().toISOString();
+      db.prepare(`INSERT INTO clan_applications(user_id,discord_username,game_username,experience,motivation,availability,country,language,status,submitted_at)
+        VALUES(?,?,?,?,?,?,?,?,'pending',?)
+        ON CONFLICT(user_id) DO UPDATE SET discord_username=excluded.discord_username,game_username=excluded.game_username,
+        experience=excluded.experience,motivation=NULL,availability=NULL,country=excluded.country,language=excluded.language,
+        status='pending',submitted_at=excluded.submitted_at,reviewed_at=NULL,reviewed_by=NULL,application_message_id=NULL`)
+        .run(i.user.id, i.user.tag, gameUsername, aboutYou, null, null, country, language, submittedAt);
+      const application = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(i.user.id);
+      const reviewButtons = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('tdcc_application_approve_' + i.user.id).setLabel('Accept applicant').setEmoji('✅').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('tdcc_application_reject_' + i.user.id).setLabel('Decline').setEmoji('❌').setStyle(ButtonStyle.Danger)
+      );
+      const reviewMessage = await arrivals.send({ embeds: [clanApplicationReviewEmbed(application)], components: [reviewButtons] });
+      db.prepare('UPDATE clan_applications SET application_message_id=? WHERE user_id=?').run(reviewMessage.id, i.user.id);
+      let countryRequestCreated = false;
+      if (selectedCountry === 'Other') {
+        let request = db.prepare("SELECT * FROM country_role_requests WHERE user_id=? AND country_name=? AND status='pending' ORDER BY id DESC LIMIT 1").get(i.user.id, country);
+        if (!request) {
+          const inserted = db.prepare("INSERT INTO country_role_requests(user_id,country_name,status) VALUES(?,?,'pending')").run(i.user.id, country);
+          request = db.prepare('SELECT * FROM country_role_requests WHERE id=?').get(Number(inserted.lastInsertRowid));
+          const countryButtons = new ActionRowBuilder().addComponents(
+            new ButtonBuilder().setCustomId('tdcc_country_approve_' + request.id).setLabel('Create country role').setEmoji('✅').setStyle(ButtonStyle.Success),
+            new ButtonBuilder().setCustomId('tdcc_country_reject_' + request.id).setLabel('Decline request').setEmoji('❌').setStyle(ButtonStyle.Danger)
+          );
+          const countryMessage = await arrivals.send({ embeds: [countryRoleRequestEmbed(request)], components: [countryButtons] });
+          db.prepare('UPDATE country_role_requests SET message_id=? WHERE id=?').run(countryMessage.id, request.id);
+          countryRequestCreated = true;
+        }
+      }
+      return i.editReply({ content: '✅ Your TDCC application has been submitted. Preferred language: **' + language + '**. A crown admin will review your application in #chegadas.' + (selectedCountry === 'Other' ? ' Your request for a new country role is also waiting for admin approval.' : '') });
+    }
+
+    if (i.isButton() && /^tdcc_application_(approve|reject)_\\d+$/.test(i.customId)) {
+      if (!i.guild) return i.reply({ ephemeral: true, content: 'This action is only available in the TDCC server.' });
+      const reviewer = await i.guild.members.fetch(i.user.id);
+      if (!isCrownAdmin(reviewer)) return i.reply({ ephemeral: true, content: 'Only a crown admin or server Administrator can review applications.' });
+      const { arrivals } = getClanApplicationChannels(i.guild);
+      if (!arrivals || i.channelId !== arrivals.id) return i.reply({ ephemeral: true, content: 'Applications can only be reviewed in the private arrivals channel.' });
+      await i.deferReply({ ephemeral: true });
+      const match = i.customId.match(/^tdcc_application_(approve|reject)_(\\d+)$/);
+      const action = match[1];
+      const applicantId = match[2];
+      const application = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(applicantId);
+      if (!application || application.status !== 'pending') return i.editReply({ content: 'This application is no longer waiting for a decision.' });
+      const applicant = await i.guild.members.fetch(applicantId).catch(() => null);
+      if (action === 'approve') {
+        if (!applicant) return i.editReply({ content: 'The applicant is no longer in the Discord server.' });
+        const recruitRole = await findRoleByNames(i.guild, rankAliases['🐣 Recruta'] || ['🐣 Recruta', 'Recruta']);
+        if (!recruitRole) return i.editReply({ content: 'The TDCC Recruit role could not be found. Ask an Officer to check role setup.' });
+        await applicant.roles.add(recruitRole, 'TDCC clan application approved by ' + reviewer.user.tag);
+        const pending = i.guild.roles.cache.find(role => role.name === 'TDCC Pending');
+        if (pending && applicant.roles.cache.has(pending.id)) await applicant.roles.remove(pending, 'TDCC clan application approved');
+        const predefinedCountry = applicationCountries.some(item => item.value === application.country && item.value !== 'Other');
+        let countryRole = null;
+        if (predefinedCountry) countryRole = await ensureApplicationCountryRole(i.guild, application.country);
+        else {
+          const approvedRequest = db.prepare("SELECT * FROM country_role_requests WHERE user_id=? AND country_name=? AND status='approved' ORDER BY id DESC LIMIT 1").get(applicantId, application.country);
+          if (approvedRequest?.role_id) countryRole = i.guild.roles.cache.get(approvedRequest.role_id) || null;
+        }
+        if (countryRole) await applicant.roles.add(countryRole, 'Country tag selected in approved TDCC application');
+        const languageRole = await ensureApplicationLanguageRole(i.guild, application.language);
+        if (languageRole) await applicant.roles.add(languageRole, 'Preferred language selected in approved TDCC application');
+        db.prepare(`INSERT INTO profiles(user_id,username,country,updated_at) VALUES(?,?,?,CURRENT_TIMESTAMP)
+          ON CONFLICT(user_id) DO UPDATE SET username=excluded.username,country=excluded.country,updated_at=CURRENT_TIMESTAMP`)
+          .run(applicantId, application.game_username, application.country);
+        db.prepare("UPDATE clan_applications SET status='approved',reviewed_at=?,reviewed_by=? WHERE user_id=?")
+          .run(new Date().toISOString(), i.user.id, applicantId);
+        const updated = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(applicantId);
+        const reviewMessage = await arrivals.messages.fetch(application.application_message_id).catch(() => null);
+        if (reviewMessage) await reviewMessage.edit({ embeds: [clanApplicationReviewEmbed(updated, 'approved', reviewer.user.tag)], components: [] });
+        const arrival = application.arrival_message_id ? await arrivals.messages.fetch(application.arrival_message_id).catch(() => null) : null;
+        if (arrival) await arrival.edit({ embeds: [new EmbedBuilder().setColor(0x2ECC71).setTitle('✅ New member approved').setDescription('**Member:** <@' + applicantId + '>\\n**Approved by:** ' + reviewer.user.tag + '\\n**Country:** ' + countryLabel(application.country) + '\\n**Language:** ' + (application.language || 'Not provided'))] });
+        await applicant.send({ embeds: [new EmbedBuilder().setColor(0x2ECC71).setTitle('Welcome to Turma do Casco! 🐢').setDescription('Your application has been accepted. You have received the **🐣 Recruta** role and access to the TDCC member areas.\\nPreferred language: **' + (application.language || 'Not provided') + '**.')] }).catch(() => {});
+        return i.editReply({ content: '✅ ' + applicant.user.tag + ' has been accepted. Recruit, country and language tags have been assigned where approved.' });
+      }
+      db.prepare("UPDATE clan_applications SET status='rejected',reviewed_at=?,reviewed_by=? WHERE user_id=?")
+        .run(new Date().toISOString(), i.user.id, applicantId);
+      const updated = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(applicantId);
+      const reviewMessage = await arrivals.messages.fetch(application.application_message_id).catch(() => null);
+      if (reviewMessage) await reviewMessage.edit({ embeds: [clanApplicationReviewEmbed(updated, 'rejected', reviewer.user.tag)], components: [] });
+      if (applicant) await applicant.send({ embeds: [new EmbedBuilder().setColor(0xE74C3C).setTitle('TDCC application update').setDescription('Your application has not been accepted at this time. You remain in the application area. You may contact a Leader if you have questions.')] }).catch(() => {});
+      return i.editReply({ content: '❌ Application declined. The applicant remains restricted to the application channel.' });
+    }
+
+    if (i.isButton() && /^tdcc_country_(approve|reject)_\\d+$/.test(i.customId)) {
+      if (!i.guild) return i.reply({ ephemeral: true, content: 'This action is only available in the TDCC server.' });
+      const reviewer = await i.guild.members.fetch(i.user.id);
+      if (!isCrownAdmin(reviewer)) return i.reply({ ephemeral: true, content: 'Only a crown admin or server Administrator can review country-role requests.' });
+      const { arrivals } = getClanApplicationChannels(i.guild);
+      if (!arrivals || i.channelId !== arrivals.id) return i.reply({ ephemeral: true, content: 'Country roles can only be reviewed in the private arrivals channel.' });
+      await i.deferReply({ ephemeral: true });
+      const match = i.customId.match(/^tdcc_country_(approve|reject)_(\\d+)$/);
+      const action = match[1];
+      const requestId = Number(match[2]);
+      const request = db.prepare('SELECT * FROM country_role_requests WHERE id=?').get(requestId);
+      if (!request || request.status !== 'pending') return i.editReply({ content: 'This country-role request has already been reviewed.' });
+      let role = null;
+      if (action === 'approve') {
+        const cleanCountry = request.country_name.replace(/[@\\n\\r]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 70);
+        if (cleanCountry.length < 2) return i.editReply({ content: 'The country name is not valid.' });
+        const roleName = '🌍 ' + cleanCountry;
+        role = i.guild.roles.cache.find(item => item.name.toLowerCase() === roleName.toLowerCase()) ||
+          await i.guild.roles.create({ name: roleName, color: 0x95A5A6, hoist: false, mentionable: false, reason: 'New country tag approved by ' + reviewer.user.tag });
+        db.prepare("UPDATE country_role_requests SET status='approved',reviewed_at=?,reviewed_by=?,role_id=? WHERE id=?")
+          .run(new Date().toISOString(), i.user.id, role.id, requestId);
+        const application = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(request.user_id);
+        if (application?.status === 'approved') {
+          const applicant = await i.guild.members.fetch(request.user_id).catch(() => null);
+          if (applicant && !applicant.roles.cache.has(role.id)) await applicant.roles.add(role, 'Approved custom country tag');
+          db.prepare('UPDATE profiles SET country=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?').run(cleanCountry, request.user_id);
+        }
+      } else {
+        db.prepare("UPDATE country_role_requests SET status='rejected',reviewed_at=?,reviewed_by=? WHERE id=?")
+          .run(new Date().toISOString(), i.user.id, requestId);
+      }
+      const updatedRequest = db.prepare('SELECT * FROM country_role_requests WHERE id=?').get(requestId);
+      const countryMessage = request.message_id ? await arrivals.messages.fetch(request.message_id).catch(() => null) : null;
+      if (countryMessage) await countryMessage.edit({ embeds: [countryRoleRequestEmbed(updatedRequest, action === 'approve' ? 'approved' : 'rejected', reviewer.user.tag, role?.name)], components: [] });
+      const applicant = await i.guild.members.fetch(request.user_id).catch(() => null);
+      if (applicant) await applicant.send({ content: action === 'approve'
+        ? '✅ Your country tag **' + (role?.name || request.country_name) + '** was approved by the TDCC admins. It will be assigned when your clan application is accepted.'
+        : 'Your request to add a new country tag was declined. Your TDCC application can still be reviewed normally.' }).catch(() => {});
+      return i.editReply({ content: action === 'approve' ? '✅ Country role created: **' + (role?.name || request.country_name) + '**.' : '❌ Country-role request declined.' });
+    }
+
+
     if (i.isButton() && i.customId === 'raid_request_help') {
       if (!i.guild) return i.reply({ ephemeral: true, content: 'This button only works in the TDCC server.' });
       await i.deferReply({ ephemeral: true });
