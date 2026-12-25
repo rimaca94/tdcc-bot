@@ -333,6 +333,7 @@ async function ensureRaidPanel(guild) {
     db.prepare("INSERT INTO bot_settings(key,value) VALUES('raid_panel_message_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").run(message.id);
     console.log('Persistent raid request panel published.');
   }
+  if (message && !message.pinned) await message.pin('Keep the TDCC raid request button visible');
 }
 async function refreshRaidMessage(raidId) {
   const raid = getRaid(raidId);
