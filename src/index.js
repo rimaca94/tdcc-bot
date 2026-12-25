@@ -432,6 +432,16 @@ client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
   }
 });
 async function createRaidAlert(interaction, wipe, details, urgency, note) {
+  const now = Date.now();
+  const startsAt = new Date(wipe.starts_at).getTime();
+  const endsAt = new Date(wipe.ends_at).getTime();
+  if (!Number.isFinite(startsAt)) throw new Error('The active wipe has an invalid start date. Please contact an Officer.');
+  if (now < startsAt) {
+    throw new Error('🚫 Raid alerts are not available yet. This wipe starts on **' + formatDate(wipe.starts_at) + '** (Lisbon time). You can still update your registration and game details in the meantime.');
+  }
+  if (Number.isFinite(endsAt) && now >= endsAt) {
+    throw new Error('🚫 This wipe has already ended. Raid alerts are no longer available for it.');
+  }
   const member = await interaction.guild.members.fetch(interaction.user.id);
   if (!isWipeParticipant(wipe.id, interaction.user.id)) throw new Error('You must be registered in this wipe to request raid reinforcements.');
   const active = db.prepare("SELECT id,channel_id,message_id FROM raids WHERE wipe_id=? AND requester_id=? AND status='open' ORDER BY id DESC LIMIT 1")
