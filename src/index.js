@@ -29,20 +29,6 @@ const applicationCountries = [
   { label: 'Sweden', value: 'Suécia', emoji: '🇸🇪' },
   { label: 'Other', value: 'Other', emoji: '🌍' }
 ];
-const applicationLanguages = [
-  { label: 'English', value: 'English', emoji: '🇬🇧' },
-  { label: 'Português', value: 'Português', emoji: '🇵🇹' },
-  { label: 'Español', value: 'Español', emoji: '🇪🇸' },
-  { label: 'Français', value: 'Français', emoji: '🇫🇷' },
-  { label: 'Polski', value: 'Polski', emoji: '🇵🇱' },
-  { label: 'Deutsch', value: 'Deutsch', emoji: '🇩🇪' },
-  { label: 'Svenska', value: 'Svenska', emoji: '🇸🇪' },
-  { label: 'Italiano', value: 'Italiano', emoji: '🇮🇹' }
-];
-const languageRoleNames = {
-  English: '🗣️ English', Português: '🗣️ Português', Español: '🗣️ Español',
-  Français: '🗣️ Français', Polski: '🗣️ Polski', Deutsch: '🗣️ Deutsch', Svenska: '🗣️ Svenska', Italiano: '🗣️ Italiano'
-};
 const districts = [
   { name: 'Rustvale', tier: 1 }, { name: 'Fairfield', tier: 1 },
   { name: 'Dustbowl', tier: 1 }, { name: 'Redstone', tier: 1 },
@@ -60,6 +46,7 @@ function normalizeSettlement(input) {
   return { district: district.name, number, tier: district.tier, label: district.name + ' ' + number };
 }
 const ranks = ['👑 Líder', '🛡️ Officer', '🏆 TDCC origin', '⚔️ Fighter', '🐣 Recruta'];
+const clanMemberRoleName = 'TDCC';
 const rankAliases = {
   '👑 Líder': ['👑 Líder', 'Líder'],
   '🛡️ Officer': ['🛡️ Officer', 'Officer'],
@@ -89,10 +76,6 @@ const countryRoleSpecs = [
   { name: '🇨🇭 Suíça', aliases: ['Suíça'], color: 0xFFFFFF },
   { name: '🇸🇪 Suécia', aliases: ['Suécia'], color: 0x3498DB }
 ];
-const languageRoleSpecs = Object.values(languageRoleNames).map((name, index) => ({
-  name,
-  color: [0x5865F2, 0x2ECC71, 0xE67E22, 0x3498DB, 0xE74C3C, 0x95A5A6, 0x3498DB, 0x16A085][index]
-}));
 
 fs.mkdirSync('/app/data', { recursive: true });
 const db = new Database('/app/data/tdcc.sqlite');
@@ -142,6 +125,7 @@ ensureColumn('raids', 'session_id', 'INTEGER');
 ensureColumn('raid_sessions', 'wipe_id', 'INTEGER');
 ensureColumn('clan_applications', 'country', 'TEXT');
 ensureColumn('clan_applications', 'language', 'TEXT');
+ensureColumn('clan_applications', 'rob_run_id', 'TEXT');
 db.prepare("SELECT * FROM game_details WHERE settlement IS NOT NULL AND district IS NULL").all().forEach(row => {
   try {
     const parsed = normalizeSettlement(row.settlement);
@@ -723,13 +707,6 @@ async function ensureApplicationCountryRole(guild, country) {
   if (existing) return existing;
   return guild.roles.create({ name: roleName, color: spec?.color || 0x95A5A6, hoist: false, mentionable: false, reason: 'Country tag selected by an approved TDCC clan applicant' });
 }
-async function ensureApplicationLanguageRole(guild, language) {
-  const roleName = languageRoleNames[language];
-  if (!roleName) return null;
-  const existing = await findRoleByNames(guild, [roleName]);
-  if (existing) return existing;
-  return guild.roles.create({ name: roleName, color: 0x5865F2, hoist: false, mentionable: false, reason: 'Language tag selected by an approved TDCC clan applicant' });
-}
 async function setCountryDiscordRole(userId, country) {
   const guild = await client.guilds.fetch(DISCORD_GUILD_ID);
   const member = await guild.members.fetch(userId);
@@ -800,11 +777,6 @@ async function ensureGuildRoles() {
       console.log('Tag de país criada: ' + spec.name);
     }
   }
-  for (const spec of languageRoleSpecs) {
-    if (!(await findRoleByNames(guild, [spec.name]))) {
-      await guild.roles.create({ name: spec.name, color: spec.color, hoist: false, mentionable: false, reason: 'Tags de idioma selecionadas na candidatura TDCC' });
-    }
-  }
   let raidRole = await findRoleByNames(guild, ['Raid Response']);
   if (!raidRole) {
     raidRole = await guild.roles.create({
@@ -846,6 +818,7 @@ function isInviteAllowedMember(member) {
 
 const tdccRoomMembershipAliases = [
   ...Object.values(rankAliases).flat(),
+  clanMemberRoleName,
   'Portugal PT', 'Portugal', 'España ES', 'Espanha', 'France FR',
   '🇵🇱 Polónia', 'Polónia', '🇨🇭 Suíça', 'Suíça', '🇸🇪 Suécia', 'Suécia'
 ];
