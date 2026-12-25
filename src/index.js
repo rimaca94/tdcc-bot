@@ -268,7 +268,8 @@ async function setRankDiscordRole(userId, rank) {
     const role = await findRoleByNames(guild, rankAliases[name]);
     if (role) roleObjects.push(role);
   }
-  const target = rank ? await findRoleByNames(guild, rankAliases[rank]) : null;
+  let target = rank ? await findRoleByNames(guild, rankAliases[rank]) : null;
+  if (rank === '🏆 TDCC origin' && !target) target = guild.roles.cache.find(role => role.name.toLowerCase().includes('tdcc origin')) || null;
   if (rank && !target) throw new Error('O cargo ' + rank + ' não foi encontrado no Discord.');
   const remove = roleObjects.filter(role => member.roles.cache.has(role.id) && (!target || role.id !== target.id));
   if (remove.length) await member.roles.remove(remove, 'Atualização do cargo hierárquico TDCC');
@@ -296,14 +297,13 @@ async function ensureGuildRoles() {
       console.log('Cargo atualizado: ' + previousName + ' → ' + spec.name);
     }
   }
-  const originRole = await findRoleByNames(guild, ['TDCC origin']);
+  const originRole = guild.roles.cache.find(role => role.name.toLowerCase().includes('tdcc origin')) || null;
   const mistakenOgRole = await findRoleByNames(guild, ['OG']);
-  if (originRole && mistakenOgRole && originRole.id !== mistakenOgRole.id) {
-    await mistakenOgRole.delete('Remover cargo OG duplicado; o cargo original da hierarquia é TDCC origin');
-    console.log('Cargo duplicado OG removido; TDCC origin preservado.');
-  } else if (!originRole) {
-    console.warn('TDCC origin não encontrado; não foi apagado nenhum cargo OG para evitar perda de cargo.');
+  if (mistakenOgRole) {
+    await mistakenOgRole.delete('Remover cargo OG duplicado criado pelo bot; a hierarquia usa TDCC origin');
+    console.log('Cargo OG criado pelo bot removido.');
   }
+  if (!originRole) console.warn('TDCC origin ainda não encontrado pelo nome; o cargo OG foi removido conforme pedido, verificar nome exato do cargo original.');
   for (const spec of countryRoleSpecs) {
     const role = await findRoleByNames(guild, [spec.name, ...spec.aliases]);
     if (!role) {
@@ -418,8 +418,9 @@ const dashboardServer = http.createServer(async (req, res) => {
 
     if (path === '/api/wipes' && req.method === 'POST') {
       const body = await readBody(req);
+      const previous = latestWipe();
       const id = createWipe(body.title, body.start || null, body.days || DEFAULT_DURATION_DAYS, 'dashboard');
-      await refreshAllPanels();
+      if (previous) await refreshPanel(previous.id);
       return json(res, 201, { ok: true, id });
     }
     const wipeAction = path.match(/^\/api\/wipes\/(\d+)\/(close|reopen)$/);
@@ -448,6 +449,7 @@ const dashboardServer = http.createServer(async (req, res) => {
       const vote = body.vote === undefined ? existing.vote : body.vote;
       if (!['yes', 'maybe', 'no'].includes(vote)) return json(res, 400, { error: 'Estado de inscrição inválido.' });
       setVote(wipe.id, userId, existing.username, vote, country);
+      if (body.country !== undefined) updateCountry(wipe.id, userId, existing.username, country);
       const server = body.server === undefined ? existing.server : String(body.server).slice(0, 100);
       const settlement = body.settlement === undefined ? existing.settlement : String(body.settlement).slice(0, 100);
       const x = body.coordX === undefined ? existing.coord_x : String(body.coordX).slice(0, 30);
@@ -494,7 +496,9 @@ async function handleCommand(i) {
     if (!(await hasAnyRole(i, leaderNames))) return i.reply({ ephemeral: true, content: 'Só o cargo 👑 Líder pode criar wipes.' });
     try {
       const duration = i.options.getInteger('duracao') || DEFAULT_DURATION_DAYS;
+      const previous = latestWipe();
       const id = createWipe(i.options.getString('titulo'), i.options.getString('inicio'), duration, i.user.id);
+      if (previous) await refreshPanel(previous.id);
       return i.reply({ content: '✅ Wipe criado (ID ' + id + '). Duração: ' + duration + ' dias. Usa /tdcc-painel para publicar as inscrições.' });
     } catch (error) {
       return i.reply({ ephemeral: true, content: error.message });
