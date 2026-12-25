@@ -425,34 +425,32 @@ client.on(Events.GuildMemberAdd, async member => {
   try { await syncRaidResponseForMember(member); }
   catch (error) { console.warn('Raid Response rejoin sync failed: ' + error.message); }
 });
-async function createRaidAlert(interaction, wipe, details, urgency, note) {
-  const raidWindow = getRaidWindowState(wipe);
-  if (!raidWindow.available) throw new Error(raidWindow.message);
+async function createRaidAlert(interaction, session, details, urgency, note) {
+  const activeSession = getActiveRaidSession();
+  if (!session || !activeSession || activeSession.id !== session.id) throw new Error('There is no active game session. Ask a Leader or Officer to start one first.');
   const member = await interaction.guild.members.fetch(interaction.user.id);
-  if (!isWipeParticipant(wipe.id, interaction.user.id)) throw new Error('You must be registered in this wipe to request raid reinforcements.');
-  const active = db.prepare("SELECT id,channel_id,message_id FROM raids WHERE wipe_id=? AND requester_id=? AND status='open' ORDER BY id DESC LIMIT 1")
-    .get(wipe.id, interaction.user.id);
-  if (active) {
-    const link = active.channel_id && active.message_id
-      ? ' https://discord.com/channels/' + interaction.guildId + '/' + active.channel_id + '/' + active.message_id
-      : '';
-    throw new Error('You already have an open reinforcements request (#' + active.id + '). Resolve it before creating another.' + link);
-  }
+  if (!isRaidSessionParticipant(session.id, interaction.user.id)) throw new Error('You must join the current game session in #raid-alertas before requesting reinforcements.');
   if (!details || !details.district || !details.settlement_no) {
-    throw new Error('You do not have a base registered for this wipe. Set your location first with /wipe-settlement.');
+    throw new Error('Your current-session base is not registered. Use /raid-session-location to set your district and settlement first.');
   }
-  const alertChannel = interaction.guild.channels.cache.find(ch =>
-    ch.name === '🚨・raid-alertas' && ch.type === ChannelType.GuildText
-  );
+  const active = db.prepare("SELECT id,channel_id,message_id FROM raids WHERE session_id=? AND requester_id=? AND status='open' ORDER BY id DESC LIMIT 1")
+    .get(session.id, interaction.user.id);
+  if (active) {
+    const link = active.channel_id && active.message_id ? ' https://discord.com/channels/' + interaction.guildId + '/' + active.channel_id + '/' + active.message_id : '';
+    throw new Error('You already have an open reinforcements request (#' + active.id + ') in this session. Resolve it before creating another.' + link);
+  }
+  const alertChannel = interaction.guild.channels.cache.find(ch => ch.name === '🚨・raid-alertas' && ch.type === ChannelType.GuildText);
   if (!alertChannel) throw new Error('The #🚨-raid-alertas channel does not exist. Please ask an Officer to check the channel setup.');
+  const fallbackWipe = latestAnyWipe();
+  if (!fallbackWipe) throw new Error('Create a TDCC wipe once before using raid history.');
   const voiceChannel = member.voice?.channel || null;
   const raidId = Number(db.prepare(`INSERT INTO raids(
-    wipe_id,requester_id,requester_username,urgency,server,district,settlement_no,tier,
+    wipe_id,session_id,requester_id,requester_username,urgency,server,district,settlement_no,tier,
     coord_x,coord_y,voice_channel_id,voice_channel_name,details,status,created_at
-  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'open',?)`)
+  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'open',?)`)
     .run(
-      wipe.id, interaction.user.id, interaction.user.username, urgency,
-      details.server || null, details.district, details.settlement_no, details.tier,
+      fallbackWipe.id, session.id, interaction.user.id, interaction.user.username, urgency,
+      session.server, details.district, details.settlement_no, details.tier,
       details.coord_x || null, details.coord_y || null,
       voiceChannel?.id || null, voiceChannel?.name || null,
       note || null, new Date().toISOString()
@@ -460,25 +458,19 @@ async function createRaidAlert(interaction, wipe, details, urgency, note) {
   try {
     const responseRole = interaction.guild.roles.cache.find(role => role.name === 'Raid Response');
     const content = (urgency === 'urgent' ? '🚨 **URGENT REINFORCEMENTS NEEDED** ' : '🆘 **REINFORCEMENTS NEEDED** ') +
-      (responseRole ? '<@&' + responseRole.id + '> ' : '') +
-      '— <@' + interaction.user.id + '>';
+      (responseRole ? '<@&' + responseRole.id + '> ' : '') + '— <@' + interaction.user.id + '>';
     const message = await alertChannel.send({
-      content,
-      embeds: [raidEmbed(raidId)],
-      components: raidComponents(raidId),
-      allowedMentions: {
-        roles: responseRole ? [responseRole.id] : [],
-        users: [interaction.user.id]
-      }
+      content, embeds: [raidEmbed(raidId)], components: raidComponents(raidId),
+      allowedMentions: { roles: responseRole ? [responseRole.id] : [], users: [interaction.user.id] }
     });
-    db.prepare('UPDATE raids SET channel_id=?,message_id=? WHERE id=?')
-      .run(alertChannel.id, message.id, raidId);
+    db.prepare('UPDATE raids SET channel_id=?,message_id=? WHERE id=?').run(alertChannel.id, message.id, raidId);
     return { raidId, messageUrl: message.url, voiceChannel };
   } catch (error) {
     db.prepare('DELETE FROM raids WHERE id=?').run(raidId);
-    throw new Error('Não consegui publicar o alerta no Discord: ' + error.message);
+    throw new Error('Could not publish the raid alert: ' + error.message);
   }
 }
+
 function createWipe(title, startInput, durationDays, creatorId) {
   const start = startInput ? new Date(startInput) : new Date();
   const days = Number(durationDays || DEFAULT_DURATION_DAYS);
