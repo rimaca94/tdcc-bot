@@ -508,7 +508,7 @@ async function ensureTdccRooms(guild) {
     const staffRoleIds = new Set(staffRoles.map(role => role.id));
     const accessRoles = new Map([...memberRoles, ...staffRoles].map(role => [role.id, role]));
     const categoryOverwrites = [
-      { id: everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+      { id: everyone, deny: [PermissionFlagsBits.ViewChannel] },
       ...[...accessRoles.values()].map(role => {
         const isStaff = staffRoleIds.has(role.id);
         const allow = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
@@ -516,7 +516,7 @@ async function ensureTdccRooms(guild) {
           allow.push(PermissionFlagsBits.SendMessages, PermissionFlagsBits.AttachFiles, PermissionFlagsBits.EmbedLinks);
         }
         if (isStaff) allow.push(PermissionFlagsBits.ManageMessages);
-        return { id: role.id, allow };
+        return { id: role, allow };
       })
     ];
     let category = guild.channels.cache.find(ch =>
