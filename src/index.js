@@ -606,18 +606,18 @@ const dashboardServer = http.createServer(async (req, res) => {
       if (!wipe) return json(res, 409, { error: 'Não existe um wipe aberto.' });
       const existing = db.prepare('SELECT * FROM votes WHERE wipe_id=? AND user_id=?').get(wipe.id, userId);
       if (!existing) return json(res, 404, { error: 'Participante não encontrado no wipe atual.' });
+      const existingDetails = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipe.id, userId);
       const country = body.country === undefined ? existing.country : (body.country || null);
       if (country && !countries.includes(country)) return json(res, 400, { error: 'País inválido.' });
       const vote = body.vote === undefined ? existing.vote : body.vote;
       if (!['yes', 'maybe', 'no'].includes(vote)) return json(res, 400, { error: 'Estado de inscrição inválido.' });
       setVote(wipe.id, userId, existing.username, vote, country);
       if (body.country !== undefined) updateCountry(wipe.id, userId, existing.username, country);
-      const server = body.server === undefined ? existing.server : String(body.server).slice(0, 100);
-      const settlement = body.settlement === undefined ? existing.settlement : String(body.settlement).slice(0, 100);
-      const x = body.coordX === undefined ? existing.coord_x : String(body.coordX).slice(0, 30);
-      const y = body.coordY === undefined ? existing.coord_y : String(body.coordY).slice(0, 30);
-      db.prepare('UPDATE votes SET server=?,settlement=?,coord_x=?,coord_y=?,updated_at=? WHERE wipe_id=? AND user_id=?')
-        .run(server || null, settlement || null, x || null, y || null, new Date().toISOString(), wipe.id, userId);
+      const server = body.server === undefined ? existingDetails?.server : String(body.server).slice(0, 100);
+      const settlement = body.settlement === undefined ? existingDetails?.settlement : String(body.settlement).slice(0, 100);
+      const x = body.coordX === undefined ? existingDetails?.coord_x : String(body.coordX).slice(0, 30);
+      const y = body.coordY === undefined ? existingDetails?.coord_y : String(body.coordY).slice(0, 30);
+      updateGameDetails(wipe.id, userId, existing.username, { server, settlement, x, y });
       if (body.country !== undefined) {
         try { await setCountryDiscordRole(userId, country); }
         catch (error) { console.warn('Tag de país não sincronizada:', error.message); }
