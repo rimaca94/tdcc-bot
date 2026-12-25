@@ -55,7 +55,7 @@ db.exec([
   'CREATE TABLE IF NOT EXISTS wipes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, starts_at TEXT NOT NULL, ends_at TEXT NOT NULL, capacity INTEGER NOT NULL DEFAULT 50, status TEXT NOT NULL DEFAULT "open", created_by TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
   'CREATE TABLE IF NOT EXISTS votes (wipe_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, vote TEXT NOT NULL CHECK(vote IN ("yes","maybe","no")), country TEXT, server TEXT, joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(wipe_id,user_id), FOREIGN KEY(wipe_id) REFERENCES wipes(id))',
   'CREATE TABLE IF NOT EXISTS servers (wipe_id INTEGER NOT NULL, user_id TEXT NOT NULL, server TEXT NOT NULL, PRIMARY KEY(wipe_id,user_id))'
-].join('\n'));
+].join(';\n'));
 function ensureColumn(table, column, definition) {
   const columns = db.prepare('PRAGMA table_info(' + table + ')').all();
   if (!columns.some(x => x.name === column)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + definition);
@@ -72,7 +72,7 @@ db.exec([
   "UPDATE votes SET yes_since=COALESCE(yes_since,joined_at),updated_at=COALESCE(updated_at,joined_at) WHERE vote='yes'",
   'UPDATE votes SET updated_at=COALESCE(updated_at,joined_at) WHERE updated_at IS NULL',
   'UPDATE votes SET server=(SELECT s.server FROM servers s WHERE s.wipe_id=votes.wipe_id AND s.user_id=votes.user_id) WHERE server IS NULL AND EXISTS(SELECT 1 FROM servers s WHERE s.wipe_id=votes.wipe_id AND s.user_id=votes.user_id)'
-].join('\n'));
+].join(';\n'));
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
@@ -184,7 +184,7 @@ function formatDate(value) {
 }
 function statusEmbed(wipe) {
   const entries = roster(wipe.id), stats = statsFor(wipe.id);
-  const line = list => list.length ? list.map((x, i) => (i + 1) + '. ' + x.username + (x.country ? ' · ' + x.country : '')).join('\n') : '—';
+  const line = list => list.length ? list.map((x, i) => (i + 1) + '. ' + x.username + (x.country ? ' · ' + x.country : '')).join(';\n') : '—';
   return new EmbedBuilder().setColor(wipe.status === 'open' ? 0x16A6B8 : 0x7F8C8D)
     .setTitle('🐢 TDCC — ' + wipe.title)
     .setDescription('**Período:** ' + formatDate(wipe.starts_at) + ' → ' + formatDate(wipe.ends_at) +
@@ -551,7 +551,7 @@ async function handleCommand(i) {
   if (cmd === 'wipe-list') {
     const entries = roster(wipe.id);
     const confirmed = entries.filter(x => x.state === 'confirmed'), waiting = entries.filter(x => x.state === 'waiting');
-    const line = list => list.length ? list.map((x, n) => (n + 1) + '. ' + x.username + (x.country ? ' · ' + x.country : '')).join('\n') : '—';
+    const line = list => list.length ? list.map((x, n) => (n + 1) + '. ' + x.username + (x.country ? ' · ' + x.country : '')).join(';\n') : '—';
     const content = '**✅ Confirmados (' + confirmed.length + '/50)**\n' + line(confirmed.slice(0, 18)) +
       '\n\n**⏳ Lista de espera (' + waiting.length + ')**\n' + line(waiting.slice(0, 12)) +
       '\n\nA lista completa está disponível no dashboard.';
