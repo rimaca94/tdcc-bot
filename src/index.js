@@ -3,7 +3,7 @@ import Database from 'better-sqlite3';
 import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder,
   Events, GatewayIntentBits, REST, Routes, StringSelectMenuBuilder,
-  ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits
+  ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits, ChannelType
 } from 'discord.js';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -444,6 +444,126 @@ function isInviteAllowedMember(member) {
   if (member.permissions.has(PermissionFlagsBits.Administrator)) return true;
   return member.roles.cache.some(role => leaderNames.includes(role.name) || officerNames.includes(role.name));
 }
+
+const tdccRoomMembershipAliases = [
+  ...Object.values(rankAliases).flat(),
+  'Portugal PT', 'Portugal', 'España ES', 'Espanha', 'France FR',
+  '🇵🇱 Polónia', 'Polónia', '🇨🇭 Suíça', 'Suíça', '🇸🇪 Suécia', 'Suécia'
+];
+const tdccRoomPlan = [
+  {
+    category: 'conflict',
+    kind: 'operations',
+    channels: [
+      { name: '🟩・conflict-claim', type: ChannelType.GuildText },
+      { name: '🔥・district-fight', type: ChannelType.GuildVoice, userLimit: 12 },
+      { name: '🏦・looty-bay-bank', type: ChannelType.GuildVoice, userLimit: 12 },
+      { name: '🎨・art-gallery', type: ChannelType.GuildVoice, userLimit: 12 },
+      { name: '👠・stripclub', type: ChannelType.GuildVoice, userLimit: 6 },
+      { name: '⛽・gas-station', type: ChannelType.GuildVoice, userLimit: 6 },
+      { name: '🌊・ocean-breeze-cafe', type: ChannelType.GuildVoice, userLimit: 3 },
+      { name: '🍹・conv-store-east', type: ChannelType.GuildVoice, userLimit: 3 },
+      { name: '🍹・conv-store-bridge', type: ChannelType.GuildVoice, userLimit: 3 },
+      { name: '🏨・season-hotel', type: ChannelType.GuildVoice, userLimit: 3 },
+      { name: '🏨・reef-hotel', type: ChannelType.GuildVoice, userLimit: 3 },
+      { name: '🍔・rusty-burgers-cafe', type: ChannelType.GuildVoice, userLimit: 3 },
+      { name: '💊・pharmacy-east', type: ChannelType.GuildVoice, userLimit: 3 }
+    ]
+  },
+  {
+    category: 'GESTÃO INTERNA',
+    kind: 'staff-notices',
+    channels: [
+      { name: '🏅・promoções', type: ChannelType.GuildText }
+    ]
+  }
+];
+async function ensureTdccRooms(guild) {
+  const me = await guild.members.fetchMe();
+  if (!me.permissions.has(PermissionFlagsBits.ManageChannels)) {
+    console.error('Falta Manage Channels para criar/configurar as salas TDCC.');
+    return;
+  }
+  await guild.roles.fetch();
+  await guild.channels.fetch();
+  const everyone = guild.roles.everyone;
+  const memberRoles = [];
+  const seenRoleIds = new Set();
+  for (const alias of tdccRoomMembershipAliases) {
+    const role = guild.roles.cache.find(r => r.name === alias);
+    if (role && !seenRoleIds.has(role.id)) {
+      memberRoles.push(role);
+      seenRoleIds.add(role.id);
+    }
+  }
+  if (!memberRoles.length) {
+    console.error('Nenhuma tag de membro TDCC encontrada; salas não criadas para evitar exposição pública.');
+    return;
+  }
+  const staffRoles = guild.roles.cache.filter(role =>
+    leaderNames.includes(role.name) || officerNames.includes(role.name)
+  );
+  let createdCategories = 0, createdChannels = 0, movedChannels = 0;
+  for (const group of tdccRoomPlan) {
+    const categoryOverwrites = [
+      { id: everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+      ...memberRoles.map(role => ({
+        id: role.id,
+        allow: group.kind === 'staff-notices'
+          ? [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]
+          : [
+              PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory,
+              PermissionFlagsBits.SendMessages, PermissionFlagsBits.AttachFiles,
+              PermissionFlagsBits.EmbedLinks
+            ]
+      })),
+      ...staffRoles.map(role => ({
+        id: role.id,
+        allow: [
+          PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory,
+          PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageMessages
+        ]
+      }))
+    ];
+    let category = guild.channels.cache.find(ch =>
+      ch.type === ChannelType.GuildCategory && ch.name.toLowerCase() === group.category.toLowerCase()
+    );
+    if (!category) {
+      category = await guild.channels.create({
+        name: group.category,
+        type: ChannelType.GuildCategory,
+        permissionOverwrites: categoryOverwrites,
+        reason: 'Criar áreas privadas da comunidade TDCC'
+      });
+      createdCategories += 1;
+    } else {
+      await category.permissionOverwrites.set(categoryOverwrites, 'Aplicar acesso reservado a membros TDCC');
+    }
+
+    for (const spec of group.channels) {
+      let channel = guild.channels.cache.find(ch => ch.name === spec.name && ch.type === spec.type);
+      if (!channel) {
+        channel = await guild.channels.create({
+          name: spec.name,
+          type: spec.type,
+          parent: category.id,
+          ...(spec.userLimit ? { userLimit: spec.userLimit } : {}),
+          reason: 'Criar sala da comunidade TDCC'
+        });
+        createdChannels += 1;
+      } else if (channel.parentId !== category.id) {
+        await channel.setParent(category.id, { lockPermissions: true, reason: 'Organizar salas na categoria TDCC privada' });
+        movedChannels += 1;
+      }
+      await channel.permissionOverwrites.set(categoryOverwrites, 'Sincronizar permissões privadas TDCC');
+    }
+    console.log('Categoria TDCC "' + group.category + '" configurada com ' + group.channels.length + ' salas.');
+  }
+  console.log('Salas TDCC configuradas. Categorias criadas: ' + createdCategories +
+    '; canais criados: ' + createdChannels + '; canais reorganizados: ' + movedChannels +
+    '; tags autorizadas: ' + memberRoles.length + '.');
+}
+
 async function enforceInvitePolicy(guild) {
   const me = await guild.members.fetchMe();
   const canManageRoles = me.permissions.has(PermissionFlagsBits.ManageRoles);
@@ -947,7 +1067,9 @@ client.once(Events.ClientReady, async c => {
     await rest.put(Routes.applicationGuildCommands(DISCORD_CLIENT_ID, DISCORD_GUILD_ID), { body: commands });
     console.log('Comandos slash TDCC registados.');
     await ensureGuildRoles();
-    await enforceInvitePolicy(await client.guilds.fetch(DISCORD_GUILD_ID));
+    const guild = await client.guilds.fetch(DISCORD_GUILD_ID);
+    await enforceInvitePolicy(guild);
+    await ensureTdccRooms(guild);
     await refreshAllPanels();
   } catch (error) {
     console.error('Erro na configuração inicial TDCC:', error);
