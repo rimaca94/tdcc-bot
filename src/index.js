@@ -199,19 +199,21 @@ function statusEmbed(wipe) {
     )
     .setFooter({ text: 'TDCC | Turma do Casco · Promoção automática da lista de espera' });
 }
-function panelComponents() {
+function panelComponents(wipe) {
+  const active = wipe.status === 'open';
+  const suffix = String(wipe.id);
   return [
     new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('tdcc_vote_yes').setLabel('Sim').setEmoji('✅').setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId('tdcc_vote_maybe').setLabel('Talvez').setEmoji('🤔').setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId('tdcc_vote_no').setLabel('Não').setEmoji('❌').setStyle(ButtonStyle.Danger)
+      new ButtonBuilder().setCustomId('tdcc_vote_yes_' + suffix).setLabel('Sim').setEmoji('✅').setStyle(ButtonStyle.Success).setDisabled(!active),
+      new ButtonBuilder().setCustomId('tdcc_vote_maybe_' + suffix).setLabel('Talvez').setEmoji('🤔').setStyle(ButtonStyle.Secondary).setDisabled(!active),
+      new ButtonBuilder().setCustomId('tdcc_vote_no_' + suffix).setLabel('Não').setEmoji('❌').setStyle(ButtonStyle.Danger).setDisabled(!active)
     ),
     new ActionRowBuilder().addComponents(
-      new StringSelectMenuBuilder().setCustomId('tdcc_country').setPlaceholder('Seleciona o teu país')
+      new StringSelectMenuBuilder().setCustomId('tdcc_country_' + suffix).setPlaceholder('Seleciona o teu país').setDisabled(!active)
         .addOptions(countries.map(x => ({ label: x, value: x })))
     ),
     new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('tdcc_details').setLabel('Servidor e settlement').setEmoji('📍').setStyle(ButtonStyle.Primary)
+      new ButtonBuilder().setCustomId('tdcc_details_' + suffix).setLabel('Servidor e settlement').setEmoji('📍').setStyle(ButtonStyle.Primary).setDisabled(!active)
     )
   ];
 }
@@ -223,7 +225,7 @@ async function refreshPanel(wipeId) {
     const channel = await client.channels.fetch(panel.channel_id);
     if (!channel || !channel.isTextBased()) return;
     const message = await channel.messages.fetch(panel.message_id);
-    await message.edit({ embeds: [statusEmbed(wipe)], components: panelComponents() });
+    await message.edit({ embeds: [statusEmbed(wipe)], components: panelComponents(wipe) });
   } catch (error) {
     console.warn('Painel do wipe ' + wipeId + ' não atualizado: ' + error.message);
   }
@@ -569,7 +571,7 @@ async function handleCommand(i) {
       try {
         const channel = await client.channels.fetch(previous.channel_id);
         message = await channel.messages.fetch(previous.message_id);
-        await message.edit({ embeds: [statusEmbed(wipe)], components: panelComponents() });
+        await message.edit({ embeds: [statusEmbed(wipe)], components: panelComponents(wipe) });
       } catch { message = null; }
     }
     if (!message) message = await i.channel.send({ embeds: [statusEmbed(wipe)], components: panelComponents() });
@@ -583,26 +585,36 @@ client.on(Events.InteractionCreate, async i => {
   try {
     if (i.isChatInputCommand()) return await handleCommand(i);
 
-    if (i.isButton() && i.customId === 'tdcc_details') {
-      const modal = new ModalBuilder().setCustomId('tdcc_details_modal').setTitle('Os teus dados de jogo');
-      const server = new TextInputBuilder().setCustomId('server').setLabel('Servidor').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(100);
-      const settlement = new TextInputBuilder().setCustomId('settlement').setLabel('Settlement / localização').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(100);
-      const x = new TextInputBuilder().setCustomId('coord_x').setLabel('Coordenada X (opcional)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(30);
-      const y = new TextInputBuilder().setCustomId('coord_y').setLabel('Coordenada Y (opcional)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(30);
-      modal.addComponents(
-        new ActionRowBuilder().addComponents(server),
-        new ActionRowBuilder().addComponents(settlement),
-        new ActionRowBuilder().addComponents(x),
-        new ActionRowBuilder().addComponents(y)
-      );
-      return i.showModal(modal);
+    if (i.isButton()) {
+      const detailMatch = i.customId.match(/^tdcc_details_(\d+)$/);
+      if (detailMatch) {
+        const wipe = getWipe(Number(detailMatch[1]));
+        if (!wipe || wipe.status !== 'open' || !latestWipe() || latestWipe().id !== wipe.id) {
+          return i.reply({ ephemeral: true, content: 'Este painel pertence a um wipe que já não está aberto.' });
+        }
+        const modal = new ModalBuilder().setCustomId('tdcc_details_modal_' + wipe.id).setTitle('Os teus dados de jogo');
+        const server = new TextInputBuilder().setCustomId('server').setLabel('Servidor').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(100);
+        const settlement = new TextInputBuilder().setCustomId('settlement').setLabel('Settlement / localização').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(100);
+        const x = new TextInputBuilder().setCustomId('coord_x').setLabel('Coordenada X (opcional)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(30);
+        const y = new TextInputBuilder().setCustomId('coord_y').setLabel('Coordenada Y (opcional)').setRequired(false).setMaxLength(30);
+        modal.addComponents(
+          new ActionRowBuilder().addComponents(server),
+          new ActionRowBuilder().addComponents(settlement),
+          new ActionRowBuilder().addComponents(x),
+          new ActionRowBuilder().addComponents(y)
+        );
+        return i.showModal(modal);
+      }
     }
 
     if (i.isButton()) {
-      const match = i.customId.match(/^tdcc_vote_(yes|maybe|no)$/);
+      const match = i.customId.match(/^tdcc_vote_(yes|maybe|no)_(\d+)$/);
       if (!match) return;
-      const wipe = latestWipe();
-      if (!wipe) return i.reply({ ephemeral: true, content: 'Não há inscrições abertas neste momento.' });
+      const wipe = getWipe(Number(match[2]));
+      const activeWipe = latestWipe();
+      if (!wipe || wipe.status !== 'open' || !activeWipe || activeWipe.id !== wipe.id) {
+        return i.reply({ ephemeral: true, content: 'Este painel pertence a um wipe que já não está aberto.' });
+      }
       const vote = match[1];
       setVote(wipe.id, i.user.id, i.user.username, vote, null);
       await refreshPanel(wipe.id);
@@ -615,9 +627,13 @@ client.on(Events.InteractionCreate, async i => {
       return i.reply({ ephemeral: true, content: response });
     }
 
-    if (i.isStringSelectMenu() && i.customId === 'tdcc_country') {
-      const wipe = latestWipe();
-      if (!wipe) return i.reply({ ephemeral: true, content: 'Não há inscrições abertas neste momento.' });
+    if (i.isStringSelectMenu() && /^tdcc_country_\d+$/.test(i.customId)) {
+      const wipeId = Number(i.customId.split('_').at(-1));
+      const wipe = getWipe(wipeId);
+      const activeWipe = latestWipe();
+      if (!wipe || wipe.status !== 'open' || !activeWipe || activeWipe.id !== wipe.id) {
+        return i.reply({ ephemeral: true, content: 'Este painel pertence a um wipe que já não está aberto.' });
+      }
       updateCountry(wipe.id, i.user.id, i.user.username, i.values[0]);
       try { await setCountryDiscordRole(i.user.id, i.values[0]); }
       catch (error) { console.warn('Tag de país não atualizada:', error.message); }
@@ -625,9 +641,13 @@ client.on(Events.InteractionCreate, async i => {
       return i.reply({ ephemeral: true, content: 'País atualizado: ' + i.values[0] + '. A tag correspondente também foi sincronizada.' });
     }
 
-    if (i.isModalSubmit() && i.customId === 'tdcc_details_modal') {
-      const wipe = latestWipe();
-      if (!wipe) return i.reply({ ephemeral: true, content: 'Não há inscrições abertas neste momento.' });
+    if (i.isModalSubmit() && /^tdcc_details_modal_\d+$/.test(i.customId)) {
+      const wipeId = Number(i.customId.split('_').at(-1));
+      const wipe = getWipe(wipeId);
+      const activeWipe = latestWipe();
+      if (!wipe || wipe.status !== 'open' || !activeWipe || activeWipe.id !== wipe.id) {
+        return i.reply({ ephemeral: true, content: 'Este wipe já não está aberto.' });
+      }
       const value = id => i.fields.getTextInputValue(id).trim();
       updateGameDetails(wipe.id, i.user.id, i.user.username, {
         server: value('server'), settlement: value('settlement'), x: value('coord_x'), y: value('coord_y')
