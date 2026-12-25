@@ -265,8 +265,18 @@ function updateCountry(wipeId, userId, username, country) {
   else db.prepare('UPDATE profiles SET country=NULL,updated_at=CURRENT_TIMESTAMP WHERE user_id=?').run(userId);
 }
 
+function getActiveRaidSession() {
+  return db.prepare("SELECT * FROM raid_sessions WHERE status='active' ORDER BY id DESC LIMIT 1").get() || null;
+}
+function getRaidSessionMember(sessionId, userId) {
+  if (!sessionId || !userId) return null;
+  return db.prepare('SELECT * FROM raid_session_members WHERE session_id=? AND user_id=?').get(sessionId, userId) || null;
+}
+function isRaidSessionParticipant(sessionId, userId) {
+  return Boolean(getRaidSessionMember(sessionId, userId));
+}
 function getRaid(raidId) {
-  return db.prepare('SELECT r.*,w.title AS wipe_title FROM raids r LEFT JOIN wipes w ON w.id=r.wipe_id WHERE r.id=?').get(raidId);
+  return db.prepare('SELECT r.*,w.title AS wipe_title,s.server AS session_server FROM raids r LEFT JOIN wipes w ON w.id=r.wipe_id LEFT JOIN raid_sessions s ON s.id=r.session_id WHERE r.id=?').get(raidId);
 }
 function getRaidResponses(raidId) {
   return db.prepare("SELECT * FROM raid_responses WHERE raid_id=? ORDER BY CASE response WHEN 'helping' THEN 0 ELSE 1 END,updated_at").all(raidId);
@@ -279,18 +289,16 @@ function raidEmbed(raidId) {
   const unavailable = responses.filter(x => x.response === 'unavailable');
   const names = rows => rows.length ? rows.slice(0, 15).map(x => '<@' + x.user_id + '>').join(', ') : '—';
   const base = raid.district + ' ' + raid.settlement_no + ' · Tier ' + raid.tier;
-  const voice = raid.voice_channel_id ? '<#' + raid.voice_channel_id + '>' :
-    (raid.voice_channel_name || 'Voice channel not identified');
-  const coords = raid.coord_x || raid.coord_y
-    ? String(raid.coord_x || '?') + ', ' + String(raid.coord_y || '?')
-    : 'Not provided';
+  const voice = raid.voice_channel_id ? '<#' + raid.voice_channel_id + '>' : (raid.voice_channel_name || 'Voice channel not identified');
+  const coords = raid.coord_x || raid.coord_y ? String(raid.coord_x || '?') + ', ' + String(raid.coord_y || '?') : 'Not provided';
+  const sessionLine = raid.session_id ? '**Current session:** ' + (raid.session_server || raid.server || 'Not set') : '**Legacy wipe:** ' + (raid.wipe_title || 'Unknown');
   return new EmbedBuilder()
     .setColor(raid.status === 'open' ? (raid.urgency === 'urgent' ? 0xD94B55 : 0xD99B43) : 0x65727C)
     .setTitle((raid.status === 'open' ? '🚨 RAID ALERT' : '🏁 RAID RESOLVED') + ' · ' + raid.requester_username)
     .setDescription(
-      '**Wipe:** ' + raid.wipe_title +
+      sessionLine +
       '\n**Request:** My base is being raided' +
-      '\n**Server:** ' + (raid.server || 'Not registered') +
+      '\n**Server:** ' + (raid.session_server || raid.server || 'Not registered') +
       '\n**Base:** **' + base + '**' +
       '\n**Coordinates:** ' + coords +
       '\n**Voice call:** ' + voice +
@@ -306,103 +314,52 @@ function raidEmbed(raidId) {
     .setFooter({ text: 'TDCC · Raid Response · Request #' + raid.id });
 }
 function raidComponents(raidId, disabled = false) {
-  return [
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('raid_help_' + raidId).setLabel('I can help').setEmoji('🏃').setStyle(ButtonStyle.Success).setDisabled(disabled),
-      new ButtonBuilder().setCustomId('raid_unavailable_' + raidId).setLabel("Can't help").setEmoji('⛔').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
-      new ButtonBuilder().setCustomId('raid_resolve_' + raidId).setLabel('Resolved').setEmoji('🏁').setStyle(ButtonStyle.Danger).setDisabled(disabled)
-    )
-  ];
-}
-function getRaidWindowState(wipe, now = Date.now()) {
-  if (!wipe) return { available: false, state: 'no-wipe', message: 'There is no active wipe right now.' };
-  const startsAt = new Date(wipe.starts_at).getTime();
-  const endsAt = new Date(wipe.ends_at).getTime();
-  if (!Number.isFinite(startsAt)) {
-    return { available: false, state: 'invalid', message: 'The active wipe has an invalid start date. Please contact an Officer.' };
-  }
-  if (now < startsAt) {
-    return {
-      available: false,
-      state: 'upcoming',
-      startsAt,
-      message: '🚫 Raid alerts are not available yet. This wipe starts on **' + formatDate(wipe.starts_at) + '** (Lisbon time). You can still update your registration and game details in the meantime.'
-    };
-  }
-  if (Number.isFinite(endsAt) && now >= endsAt) {
-    return { available: false, state: 'ended', endsAt, message: '🚫 This wipe has already ended. Raid alerts are no longer available for it.' };
-  }
-  return { available: true, state: 'live', startsAt, endsAt };
-}
-let raidPanelEnableTimer = null;
-function scheduleRaidPanelEnable(guild, wipe) {
-  if (raidPanelEnableTimer) clearTimeout(raidPanelEnableTimer);
-  const window = getRaidWindowState(wipe);
-  if (window.state !== 'upcoming') return;
-  const delay = Math.max(0, window.startsAt - Date.now() + 1000);
-  raidPanelEnableTimer = setTimeout(async () => {
-    const currentWipe = latestWipe();
-    if (!currentWipe || currentWipe.id !== wipe.id) return;
-    if (Date.now() < window.startsAt) {
-      scheduleRaidPanelEnable(guild, currentWipe);
-      return;
-    }
-    try {
-      await ensureRaidPanel(guild);
-      console.log('Raid request button automatically enabled: wipe has started.');
-    } catch (error) {
-      console.error('Could not enable raid request button at wipe start: ' + error.message);
-    }
-  }, Math.min(delay, 2147480000));
-}
-function raidRequestComponents(disabled = false) {
   return [new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('raid_request_help').setLabel('I AM BEING RAIDED').setEmoji('🚨').setStyle(ButtonStyle.Danger).setDisabled(disabled)
-  )];
+    new ButtonBuilder().setCustomId('raid_help_' + raidId).setLabel('I can help').setEmoji('🏃').setStyle(ButtonStyle.Success).setDisabled(disabled),
+    new ButtonBuilder().setCustomId('raid_unavailable_' + raidId).setLabel("Can't help").setEmoji('⛔').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
+    new ButtonBuilder().setCustomId('raid_resolve_' + raidId).setLabel('Resolved').setEmoji('🏁').setStyle(ButtonStyle.Danger).setDisabled(disabled)
+  ))];
 }
-function raidPanelEmbed(wipe, window) {
-  const availabilityText = window.state === 'upcoming'
-    ? '**Raid requests unlock automatically when the wipe starts on ' + formatDate(wipe.starts_at) + ' (Lisbon time).**'
-    : window.state === 'ended'
-      ? '**This wipe has ended. Raid requests are closed.**'
-      : window.state === 'no-wipe'
-        ? '**There is no active wipe at the moment.**'
-        : '**Under attack? Request reinforcements with one click.**';
+function raidRequestComponents(session) {
+  const active = Boolean(session);
+  return [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('raid_session_join').setLabel("I'm playing").setEmoji('🎮').setStyle(ButtonStyle.Success).setDisabled(!active),
+    new ButtonBuilder().setCustomId('raid_session_leave').setLabel("I'm not playing").setEmoji('🚪').setStyle(ButtonStyle.Secondary).setDisabled(!active),
+    new ButtonBuilder().setCustomId('raid_request_help').setLabel('I AM BEING RAIDED').setEmoji('🚨').setStyle(ButtonStyle.Danger).setDisabled(!active)
+  ))];
+}
+function raidPanelEmbed(session, participantCount) {
+  const description = session
+    ? '**Current game session is active.**\n**Server:** ' + session.server +
+      '\n**Players registered in this session:** ' + participantCount +
+      '\n\nIf you are playing on this server, press **I\'m playing**. Your Raid Response role is managed separately from next wipe registrations.'
+    : '**No current game session is active.**\nA Leader or Officer must start one with /raid-session-start and enter the server currently being played.';
   return new EmbedBuilder()
-    .setColor(window.available ? 0xD94B55 : 0x65727C)
-    .setTitle('🚨 TDCC · RAID RESPONSE')
-    .setDescription(availabilityText + '\n\n' +
-      (window.available
-        ? 'Press the button below and the bot will publish your raid alert, notify all subscribed wipe participants, and include your registered base, server and current voice channel.'
-        : 'You can still update your registration and game details before the wipe begins.'))
+    .setColor(session ? 0x16A6B8 : 0x65727C)
+    .setTitle('🎮 TDCC · CURRENT GAME SESSION')
+    .setDescription(description)
     .addFields(
-      { name: 'Before requesting help', value: 'Register your location with `/wipe-settlement` and your server with `/wipe-server`. Join a voice channel so responders can join your call automatically.', inline: false },
-      { name: 'Need to change notifications?', value: 'Members with the `Raid Response` role receive these notifications. Use `/raid-optout` to stop notifications or `/raid-optin` to re-enable them.', inline: false }
+      { name: 'Set your current base', value: 'After joining, use /raid-session-location to select your district and settlement number. These details are separate from the next wipe.', inline: false },
+      { name: 'Emergency alerts', value: 'Only players who joined this current session receive @Raid Response alerts. Use /raid-optout to mute alerts or /raid-optin to re-enable them.', inline: false }
     )
-    .setFooter({ text: 'TDCC · Emergency response channel' });
+    .setFooter({ text: 'TDCC · Current session only · Independent from future wipe registrations' });
 }
 async function ensureRaidPanel(guild) {
   const channel = guild.channels.cache.find(ch => ch.name === '🚨・raid-alertas' && ch.type === ChannelType.GuildText);
-  if (!channel) {
-    console.error('Raid alerts channel not found; persistent request panel was not published.');
-    return;
-  }
-  const wipe = latestWipe();
-  const window = getRaidWindowState(wipe);
-  scheduleRaidPanelEnable(guild, wipe);
+  if (!channel) { console.error('Raid alerts channel not found; persistent session panel was not published.'); return; }
+  const session = getActiveRaidSession();
+  const participantCount = session ? db.prepare('SELECT COUNT(*) AS count FROM raid_session_members WHERE session_id=?').get(session.id).count : 0;
   const savedId = db.prepare("SELECT value FROM bot_settings WHERE key='raid_panel_message_id'").get()?.value;
   let message = null;
   if (savedId) message = await channel.messages.fetch(savedId).catch(() => null);
-  const payload = { embeds: [raidPanelEmbed(wipe, window)], components: raidRequestComponents(!window.available) };
-  if (message) {
-    await message.edit(payload);
-    console.log('Persistent raid request panel updated.');
-  } else {
+  const payload = { embeds: [raidPanelEmbed(session, participantCount)], components: raidRequestComponents(session) };
+  if (message) { await message.edit(payload); console.log('Persistent current game session panel updated.'); }
+  else {
     message = await channel.send(payload);
     db.prepare("INSERT INTO bot_settings(key,value) VALUES('raid_panel_message_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").run(message.id);
-    console.log('Persistent raid request panel published.');
+    console.log('Persistent current game session panel published.');
   }
-  if (message && !message.pinned) await message.pin('Keep the TDCC raid request button visible');
+  if (message && !message.pinned) await message.pin('Keep the TDCC current game session panel visible');
 }
 async function refreshRaidMessage(raidId) {
   const raid = getRaid(raidId);
@@ -411,13 +368,8 @@ async function refreshRaidMessage(raidId) {
     const channel = await client.channels.fetch(raid.channel_id);
     if (!channel || !channel.isTextBased()) return;
     const message = await channel.messages.fetch(raid.message_id);
-    await message.edit({
-      embeds: [raidEmbed(raidId)],
-      components: raidComponents(raidId, raid.status !== 'open')
-    });
-  } catch (error) {
-    console.warn('Não foi possível atualizar o alerta de raid #' + raidId + ': ' + error.message);
-  }
+    await message.edit({ embeds: [raidEmbed(raidId)], components: raidComponents(raidId, raid.status !== 'open') });
+  } catch (error) { console.warn('Could not update raid alert #' + raidId + ': ' + error.message); }
 }
 function isTdccMember(member) {
   return Boolean(member && member.roles.cache.some(role => tdccRoomMembershipAliases.includes(role.name)));
