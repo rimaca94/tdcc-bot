@@ -128,5 +128,38 @@ client.on(Events.InteractionCreate, async i => {
   }
  } catch(e) { console.error(e); if (i.isRepliable()&&!i.replied&&!i.deferred) await i.reply({ephemeral:true,content:'Ocorreu um erro. Contacta um Officer.'}).catch(()=>{}); }
 });
-client.once(Events.ClientReady,c=>console.log('TDCC Bot online como '+c.user.tag));
+client.once(Events.ClientReady, async c => {
+ console.log('TDCC Bot online como '+c.user.tag);
+ try {
+  const guild = await c.guilds.fetch(DISCORD_GUILD_ID);
+  const roleSpecs = [
+   {name:'Líder', color:0xF1C40F, hoist:true},
+   {name:'Officer', color:0xE67E22, hoist:true},
+   {name:'OG', color:0x9B59B6, hoist:true},
+   {name:'Fighter', color:0xE74C3C, hoist:true},
+   {name:'Recruta', color:0x2ECC71, hoist:true},
+   {name:'🇵🇹 Portugal', color:0x2ECC71, hoist:false},
+   {name:'🇵🇱 Polónia', color:0xE74C3C, hoist:false},
+   {name:'🇨🇭 Suíça', color:0xFFFFFF, hoist:false},
+   {name:'🇸🇪 Suécia', color:0x3498DB, hoist:false},
+   {name:'🇪🇸 Espanha', color:0xF1C40F, hoist:false}
+  ];
+  if (!guild.members.me.permissions.has(PermissionFlagsBits.ManageRoles)) {
+   console.error('Não foi possível criar cargos: falta a permissão Manage Roles no servidor.');
+   return;
+  }
+  for (const spec of roleSpecs) {
+   if (!guild.roles.cache.some(role => role.name === spec.name)) {
+    await guild.roles.create({
+     name:spec.name, color:spec.color, hoist:spec.hoist,
+     mentionable:false, reason:'Configuração inicial de cargos TDCC'
+    });
+    console.log('Cargo criado: '+spec.name);
+   }
+  }
+  console.log('Configuração de cargos TDCC concluída.');
+ } catch (e) {
+  console.error('Erro ao criar cargos TDCC:', e);
+ }
+});
 await client.login(DISCORD_TOKEN);
