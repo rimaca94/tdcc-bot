@@ -505,25 +505,19 @@ async function ensureTdccRooms(guild) {
   );
   let createdCategories = 0, createdChannels = 0, movedChannels = 0;
   for (const group of tdccRoomPlan) {
+    const staffRoleIds = new Set(staffRoles.map(role => role.id));
+    const accessRoles = new Map([...memberRoles, ...staffRoles].map(role => [role.id, role]));
     const categoryOverwrites = [
       { id: everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
-      ...memberRoles.map(role => ({
-        id: role.id,
-        allow: group.kind === 'staff-notices'
-          ? [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]
-          : [
-              PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory,
-              PermissionFlagsBits.SendMessages, PermissionFlagsBits.AttachFiles,
-              PermissionFlagsBits.EmbedLinks
-            ]
-      })),
-      ...staffRoles.map(role => ({
-        id: role.id,
-        allow: [
-          PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory,
-          PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageMessages
-        ]
-      }))
+      ...[...accessRoles.values()].map(role => {
+        const isStaff = staffRoleIds.has(role.id);
+        const allow = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
+        if (group.kind === 'operations' || isStaff) {
+          allow.push(PermissionFlagsBits.SendMessages, PermissionFlagsBits.AttachFiles, PermissionFlagsBits.EmbedLinks);
+        }
+        if (isStaff) allow.push(PermissionFlagsBits.ManageMessages);
+        return { id: role.id, allow };
+      })
     ];
     let category = guild.channels.cache.find(ch =>
       ch.type === ChannelType.GuildCategory && ch.name.toLowerCase() === group.category.toLowerCase()
