@@ -74,18 +74,22 @@ function render(){
   $("participantCount").textContent=state.participants.length+" participantes registados";
   var q=$("search").value.toLowerCase(),f=$("filterState").value;
   var items=state.participants.filter(function(p){
-    var searchable=(p.username+" "+p.country+" "+p.server+" "+p.settlement).toLowerCase();
+    var searchable=(p.username+" "+p.country+" "+p.server+" "+p.settlement+" "+p.district+" "+p.settlementNo).toLowerCase();
     return (!q||searchable.indexOf(q)>=0)&&(f==="all"||p.state===f||p.vote===f);
   });
   $("players").innerHTML=items.map(function(p){
     var countryOpts="<option value=\"\">—</option>"+state.countries.map(function(x){return "<option "+(p.country===x?"selected":"")+" value=\""+esc(x)+"\">"+esc(x)+"</option>"}).join("");
+    var districtOpts="<option value=\"\">—</option>"+state.districts.map(function(x){return "<option "+(p.district===x.name?"selected":"")+" value=\""+esc(x.name)+"\">"+esc(x.name)+" · Tier "+x.tier+"</option>"}).join("");
     var rankOpts="<option value=\"\">Sem cargo</option>"+state.ranks.map(function(x){return "<option "+(p.rank===x?"selected":"")+" value=\""+esc(x)+"\">"+esc(x)+"</option>"}).join("");
-    var voteOpts=["yes","maybe","no"].map(function(x){var label=x==="yes"?"Sim":x==="maybe"?"Talvez":"Não";return "<option "+(p.vote===x?"selected":"")+" value=\""+x+"\">"+label+"</option>"}).join("");
-    return "<tr data-user=\""+esc(p.userId)+"\"><td class=\"name\">"+esc(p.username)+"</td><td>"+stateLabel(p)+"<div style=\"margin-top:5px\"><select data-field=\"vote\">"+voteOpts+"</select></div></td><td><select data-field=\"country\">"+countryOpts+"</select></td><td><input data-field=\"server\" value=\""+esc(p.server)+"\" placeholder=\"Servidor\"></td><td><input data-field=\"settlement\" value=\""+esc(p.settlement)+"\" placeholder=\"Settlement\"></td><td class=\"small\"><input data-field=\"coordX\" value=\""+esc(p.coordX)+"\"></td><td class=\"small\"><input data-field=\"coordY\" value=\""+esc(p.coordY)+"\"></td><td><select data-field=\"rank\">"+rankOpts+"</select></td><td><button class=\"secondary save\" type=\"button\">Guardar</button></td></tr>";
-  }).join("")||"<tr><td colspan=\"9\" class=\"muted\">Nenhum participante corresponde aos filtros.</td></tr>";
+    var voteOpts="<option value=\"\" "+(!p.vote?"selected":"")+">Sem inscrição</option>"+["yes","maybe","no"].map(function(x){var label=x==="yes"?"Sim":x==="maybe"?"Talvez":"Não";return "<option "+(p.vote===x?"selected":"")+" value=\""+x+"\">"+label+"</option>"}).join("");
+    var district=state.districts.find(function(x){return x.name===p.district});
+    var tier=district?"Tier "+district.tier:"—";
+    return "<tr data-user=\""+esc(p.userId)+"\"><td class=\"name\">"+esc(p.username)+"</td><td>"+stateLabel(p)+"<div style=\"margin-top:5px\"><select data-field=\"vote\">"+voteOpts+"</select></div></td><td><select data-field=\"country\">"+countryOpts+"</select></td><td><input data-field=\"server\" value=\""+esc(p.server)+"\" placeholder=\"Servidor\"></td><td><select data-field=\"district\">"+districtOpts+"</select></td><td class=\"small\"><input type=\"number\" min=\"1\" max=\"51\" step=\"1\" data-field=\"settlementNo\" value=\""+esc(p.settlementNo)+"\" placeholder=\"1–51\"></td><td><span class=\"tag\">"+tier+"</span></td><td class=\"small\"><input data-field=\"coordX\" value=\""+esc(p.coordX)+"\"></td><td class=\"small\"><input data-field=\"coordY\" value=\""+esc(p.coordY)+"\"></td><td><select data-field=\"rank\">"+rankOpts+"</select></td><td><button class=\"secondary save\" type=\"button\">Guardar</button></td></tr>";
+  }).join("")||"<tr><td colspan=\"11\" class=\"muted\">Nenhum participante corresponde aos filtros.</td></tr>";
   var tags=Object.keys(state.settlementCounts||{});
   $("settlements").innerHTML=tags.length?tags.map(function(x){return "<span class=\"tag\">📍 "+esc(x)+" · "+state.settlementCounts[x]+"</span>"}).join(""):"Ainda sem settlements registados.";
   $("history").innerHTML=state.history.map(function(x){return "<div class=\"history-row\"><div><b>"+esc(x.title)+"</b><div class=\"muted\">"+date(x.starts_at)+"</div></div><span class=\"muted\">"+(x.status==="open"?"Aberto":"Fechado")+"</span></div>"}).join("")||"<div class=\"muted\">Sem histórico.</div>";
+  $("locationHistory").innerHTML=state.locationHistory.length?state.locationHistory.map(function(x){return "<tr><td>"+esc(x.username)+"</td><td>"+esc(x.fromLocation)+(x.fromTier?" · Tier "+x.fromTier:"")+"</td><td>"+esc(x.toLocation)+" · Tier "+x.toTier+"</td><td>"+date(x.changedAt)+"</td><td>"+(x.source==="dashboard"?"Dashboard":"Discord")+"</td></tr>"}).join(""):"<tr><td colspan="5" class="muted">Ainda sem alterações registadas neste wipe.</td></tr>";
   $("closeWipe").disabled=w.status!=="open";$("reopenWipe").disabled=w.status==="open";
 }
 async function load(){state=await api("/api/state");showApp();render()}
