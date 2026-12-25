@@ -1130,8 +1130,13 @@ async function ensureTdccRooms(guild) {
     console.log('Categoria TDCC "' + group.category + '" configurada com ' + group.channels.length + ' salas.');
   }
 
-  await ensureServerInfoChannels(guild, memberRoles, staffRoles, botRoles);
-  const communityAccessChanges = await configureCommunityChannelAccess(guild, memberRoles, staffRoles, botRoles);
+  const tdccMemberRole = guild.roles.cache.find(role => role.name === clanMemberRoleName || role.name === '🐢 TDCC');
+  const sharedAccessRoles = [...new Map([
+    ...(tdccMemberRole ? [tdccMemberRole] : []),
+    ...staffRoles.values()
+  ].map(role => [role.id, role])).values()];
+  await ensureServerInfoChannels(guild, sharedAccessRoles, botRoles);
+  const communityAccessChanges = await configureCommunityChannelAccess(guild, sharedAccessRoles, botRoles);
 
   console.log('Salas TDCC configuradas. Categorias criadas: ' + createdCategories +
     '; canais criados: ' + createdChannels + '; canais reorganizados: ' + movedChannels +
@@ -1186,7 +1191,7 @@ async function upsertServerInfoMessage(channel, messageSettingKey, embed) {
   if (!message.pinned) await message.pin('Keep TDCC server information visible and up to date').catch(() => {});
   return message;
 }
-async function ensureServerInfoChannels(guild, memberRoles, staffRoles, botRoles) {
+async function ensureServerInfoChannels(guild, accessRoles, botRoles) {
   const clean = value => normalizeChannelName(value).replace(/[^a-z0-9]/g, '');
   const categories = guild.channels.cache.filter(ch => ch.type === ChannelType.GuildCategory);
   let category = categories.find(ch => ['servidores', 'servers', 'serveratual'].includes(clean(ch.name)));
@@ -1198,7 +1203,7 @@ async function ensureServerInfoChannels(guild, memberRoles, staffRoles, botRoles
   await category.permissionOverwrites.set([], 'Configurar acesso aos canais informativos de servidores TDCC');
   await category.permissionOverwrites.edit(guild.roles.everyone, { ViewChannel: false, SendMessages: false },
     'Ocultar informação dos servidores a utilizadores sem tag TDCC');
-  for (const role of [...memberRoles, ...staffRoles.values()]) {
+  for (const role of accessRoles) {
     await category.permissionOverwrites.edit(role, { ViewChannel: true, ReadMessageHistory: true, SendMessages: false },
       'Permitir leitura da informação de servidores a membros TDCC');
   }
@@ -1229,7 +1234,7 @@ async function ensureServerInfoChannels(guild, memberRoles, staffRoles, botRoles
     await channel.permissionOverwrites.set([], 'Aplicar permissões específicas aos painéis de servidores');
     await channel.permissionOverwrites.edit(guild.roles.everyone, { ViewChannel: false, SendMessages: false },
       'Ocultar canais de servidores a utilizadores sem tag TDCC');
-    for (const role of [...memberRoles, ...staffRoles.values()]) {
+    for (const role of accessRoles) {
       await channel.permissionOverwrites.edit(role, { ViewChannel: true, ReadMessageHistory: true, SendMessages: false },
         'Permitir aos membros TDCC consultar a informação dos servidores');
     }
@@ -1248,7 +1253,7 @@ async function refreshServerInfoPanels(guild) {
   if (current) await upsertServerInfoMessage(current, 'server_current_panel_message_id', serverInfoEmbed('current'));
   if (next) await upsertServerInfoMessage(next, 'server_next_panel_message_id', serverInfoEmbed('next'));
 }
-async function configureCommunityChannelAccess(guild, memberRoles, staffRoles, botRoles) {
+async function configureCommunityChannelAccess(guild, accessRoles, botRoles) {
   const clean = value => normalizeChannelName(value).replace(/[^a-z0-9]/g, '');
   const directAliases = new Set([
     'chatgeral', 'chatgeneral', 'generalchat', 'geral',
@@ -1272,7 +1277,7 @@ async function configureCommunityChannelAccess(guild, memberRoles, staffRoles, b
     await channel.permissionOverwrites.edit(guild.roles.everyone, {
       ViewChannel: false, SendMessages: false, Connect: false
     }, 'Ocultar canais gerais a quem não tenha tag TDCC');
-    for (const role of [...memberRoles, ...staffRoles.values()]) {
+    for (const role of accessRoles) {
       const permissions = { ViewChannel: true, ReadMessageHistory: true };
       if (channel.type === ChannelType.GuildVoice || channel.type === ChannelType.GuildStageVoice) {
         permissions.Connect = true; permissions.Speak = true; permissions.UseVAD = true; permissions.Stream = true;
@@ -1946,6 +1951,10 @@ async function handleCommand(i) {
       return i.reply({ ephemeral: true, content: 'Wipe not found. Enter its exact title or ID. Available wipes:\n' + list });
     }
     const result = db.prepare("INSERT INTO raid_sessions(server,wipe_id,started_by,status) VALUES(?,?,?,'active')").run(server, selectedWipe.id, i.user.id);
+    const scheduledNextServer = getBotSetting('next_game_server');
+    if (scheduledNextServer && scheduledNextServer.toLowerCase() === server.toLowerCase()) {
+      db.prepare("DELETE FROM bot_settings WHERE key IN ('next_game_server','next_game_server_updated_by','next_game_server_updated_at')").run();
+    }
     const sessionId = Number(result.lastInsertRowid);
     const imported = syncRaidSessionMembersFromWipe(sessionId, selectedWipe.id);
     await syncRaidResponseMembers(i.guild);
