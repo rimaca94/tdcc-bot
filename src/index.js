@@ -1117,8 +1117,6 @@ const dashboardServer = http.createServer(async (req, res) => {
       const previous = latestWipe();
       const id = createWipe(body.title, body.start || null, body.days || DEFAULT_DURATION_DAYS, 'dashboard');
       if (previous) await refreshPanel(previous.id);
-      try { await syncRaidResponseMembers(await client.guilds.fetch(DISCORD_GUILD_ID)); }
-      catch (error) { console.warn('Raid Response new-wipe sync failed:', error.message); }
       return json(res, 201, { ok: true, id });
     }
     const wipeAction = path.match(/^\/api\/wipes\/(\d+)\/(close|reopen)$/);
@@ -1133,8 +1131,6 @@ const dashboardServer = http.createServer(async (req, res) => {
         db.prepare("UPDATE wipes SET status='open' WHERE id=?").run(id);
       }
       await refreshPanel(id);
-      try { await syncRaidResponseMembers(await client.guilds.fetch(DISCORD_GUILD_ID)); }
-      catch (error) { console.warn('Raid Response wipe-state sync failed:', error.message); }
       return json(res, 200, { ok: true });
     }
     if (path === '/api/members' && req.method === 'POST') {
@@ -1177,8 +1173,6 @@ const dashboardServer = http.createServer(async (req, res) => {
         catch (error) { console.warn('Tag de país não sincronizada:', error.message); }
       }
       if (body.rank !== undefined) await setRankDiscordRole(userId, body.rank || null);
-      try { await syncRaidResponseUser(userId); }
-      catch (error) { console.warn('Raid Response dashboard sync failed:', error.message); }
       await refreshPanel(wipe.id);
       return json(res, 200, { ok: true });
     }
@@ -1202,9 +1196,12 @@ async function handleCommand(i) {
       '• /wipe-server e /wipe-settlement — atualizam os teus dados de jogo.\n' +
       '• /wipe-status e /wipe-list — mostram vagas e lista de espera.\n' +
       '• /tdcc-dashboard — apresenta o link do painel privado.\n' +
-      '• /raid — request reinforcements; your registered base and voice call are included automatically.\n' +
-      '• /raid-optout and /raid-optin — stop or re-enable emergency notifications (members are subscribed by default).\n' +
-      '• /raid-status and /raid-history — view current requests and raid history.\n' +
+      '• /raid-session-start and /raid-session-end — Leaders/Officers start or end the current game session.\n' +
+      '• Session buttons — I\'m playing / I\'m not playing manage current-session membership and Raid Response separately from future wipes.\n' +
+      '• /raid-session-location — save your current base for the active game session.\n' +
+      '• /raid — request reinforcements using your current-session server and base.\n' +
+      '• /raid-optout and /raid-optin — mute or re-enable current-session emergency notifications.\n' +
+      '• /raid-status and /raid-history — view current-session requests and raid history.\n' +
       '**Capacidade fixa: 50 confirmados; inscrições seguintes entram na lista de espera.**'
     });
   }
@@ -1326,8 +1323,6 @@ async function handleCommand(i) {
       const previous = latestWipe();
       const id = createWipe(i.options.getString('titulo'), i.options.getString('inicio'), duration, i.user.id);
       if (previous) await refreshPanel(previous.id);
-      try { await syncRaidResponseMembers(i.guild); }
-      catch (error) { console.warn('Raid Response new-wipe sync failed:', error.message); }
       return i.reply({ content: '✅ Wipe criado (ID ' + id + '). Duração: ' + duration + ' dias. Usa /tdcc-painel para publicar as inscrições.' });
     } catch (error) {
       return i.reply({ ephemeral: true, content: error.message });
@@ -1344,8 +1339,6 @@ async function handleCommand(i) {
       db.prepare("UPDATE wipes SET status='closed' WHERE status='open'").run();
       db.prepare("UPDATE wipes SET status='open' WHERE id=?").run(wipe.id);
     }
-    try { await syncRaidResponseMembers(i.guild); }
-    catch (error) { console.warn('Raid Response wipe-state sync failed:', error.message); }
     await refreshPanel(wipe.id);
     return i.reply({ ephemeral: true, content: cmd === 'wipe-close' ? '🔒 Inscrições fechadas.' : '🟢 Inscrições reabertas para ' + wipe.title + '.' });
   }
@@ -1356,8 +1349,6 @@ async function handleCommand(i) {
   if (cmd === 'wipe-vote') {
     const vote = i.options.getString('voto'), country = i.options.getString('pais');
     setVote(wipe.id, i.user.id, i.user.username, vote, country);
-    try { await syncRaidResponseUser(i.user.id, i.guild); }
-    catch (error) { console.warn('Raid Response vote sync failed:', error.message); }
     if (country) {
       try { await setCountryDiscordRole(i.user.id, country); }
       catch (error) { console.warn('Tag de país não atualizada:', error.message); }
@@ -1550,8 +1541,6 @@ client.on(Events.InteractionCreate, async i => {
       }
       const vote = match[1];
       setVote(wipe.id, i.user.id, i.user.username, vote, null);
-      try { await syncRaidResponseUser(i.user.id, i.guild); }
-      catch (error) { console.warn('Raid Response panel vote sync failed:', error.message); }
       await refreshPanel(wipe.id);
       const person = roster(wipe.id).find(x => x.user_id === i.user.id);
       const response = vote === 'yes'
