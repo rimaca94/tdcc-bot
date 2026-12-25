@@ -725,7 +725,7 @@ async function ensureTdccRooms(guild) {
         await channel.permissionOverwrites.set([], 'Configurar canal de alertas TDCC como leitura');
         await channel.permissionOverwrites.edit(everyone, { ViewChannel: false },
           'Ocultar alertas de raid a membros sem tag TDCC');
-        const accessRoles = new Map([...memberRoles, ...staffRoles].map(role => [role.id, role]));
+        const accessRoles = new Map([...memberRoles, ...staffRoles.values()].map(role => [role.id, role]));
         for (const role of accessRoles.values()) {
           const isStaff = staffRoleIds.has(role.id);
           const permissions = { ViewChannel: true, ReadMessageHistory: true, SendMessages: isStaff };
