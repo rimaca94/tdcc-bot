@@ -69,6 +69,7 @@ db.exec([
   'CREATE TABLE IF NOT EXISTS profiles (user_id TEXT PRIMARY KEY, username TEXT NOT NULL, country TEXT, rank TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
   'CREATE TABLE IF NOT EXISTS panel_messages (wipe_id INTEGER PRIMARY KEY, channel_id TEXT NOT NULL, message_id TEXT NOT NULL, FOREIGN KEY(wipe_id) REFERENCES wipes(id))',
   'CREATE TABLE IF NOT EXISTS game_details (wipe_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, server TEXT, settlement TEXT, coord_x TEXT, coord_y TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(wipe_id,user_id), FOREIGN KEY(wipe_id) REFERENCES wipes(id))',
+  'CREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
   'INSERT OR IGNORE INTO profiles(user_id,username,country) SELECT v.user_id,v.username,v.country FROM votes v WHERE v.rowid IN (SELECT MAX(rowid) FROM votes GROUP BY user_id)',
   'INSERT OR IGNORE INTO game_details(wipe_id,user_id,username,server,settlement,coord_x,coord_y,updated_at) SELECT wipe_id,user_id,username,server,settlement,coord_x,coord_y,COALESCE(updated_at,joined_at) FROM votes WHERE server IS NOT NULL OR settlement IS NOT NULL OR coord_x IS NOT NULL OR coord_y IS NOT NULL',
   "UPDATE votes SET yes_since=COALESCE(yes_since,joined_at),updated_at=COALESCE(updated_at,joined_at) WHERE vote='yes'",
@@ -373,7 +374,6 @@ async function enforceInvitePolicy(guild) {
   if (canManageRoles) {
     await guild.roles.fetch();
     for (const role of guild.roles.cache.values()) {
-      if (role.id === guild.id) continue;
       const allowed = leaderNames.includes(role.name) || officerNames.includes(role.name) ||
         role.permissions.has(PermissionFlagsBits.Administrator);
       const next = allowed ? role.permissions.add(invitePermission) : role.permissions.remove(invitePermission);
