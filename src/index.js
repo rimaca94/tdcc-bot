@@ -797,11 +797,6 @@ const tdccRoomPlan = [
       { name: '🍔・rusty-burgers-cafe', type: ChannelType.GuildVoice, userLimit: 3 },
       { name: '💊・pharmacy-east', type: ChannelType.GuildVoice, userLimit: 3 }
     ]
-  },
-  {
-    category: 'GESTÃO INTERNA',
-    kind: 'staff-notices',
-    channels: []
   }
 ];
 async function ensureTdccRooms(guild) {
@@ -841,6 +836,53 @@ async function ensureTdccRooms(guild) {
     leaderNames.includes(role.name) || officerNames.includes(role.name)
   );
   const staffRoleIds = new Set(staffRoles.map(role => role.id));
+  const internalCategory = guild.channels.cache.find(ch =>
+    ch.type === ChannelType.GuildCategory && ch.name.toLowerCase() === 'gestão interna'
+  );
+  const ogCategory = guild.channels.cache.find(ch =>
+    ch.type === ChannelType.GuildCategory && /(^|[^a-z])ogs?([^a-z]|$)/i.test(ch.name)
+  );
+
+  if (internalCategory && ogCategory) {
+    const oldChildren = guild.channels.cache.filter(ch => ch.parentId === internalCategory.id);
+    for (const channel of oldChildren.values()) {
+      await channel.setParent(ogCategory.id, {
+        lockPermissions: true,
+        reason: 'Mover canais antigos de GESTÃO INTERNA para a categoria OG'
+      });
+    }
+    await internalCategory.delete('Replace GESTÃO INTERNA with the existing OG category');
+    console.log('Removed GESTÃO INTERNA and moved ' + oldChildren.size + ' channel(s) into the existing OG category.');
+  } else if (internalCategory && internalCategory.children.cache.size === 0) {
+    await internalCategory.delete('Remove the obsolete GESTÃO INTERNA category');
+    console.log('Removed empty GESTÃO INTERNA category.');
+  } else if (internalCategory) {
+    console.error('OG category not found; GESTÃO INTERNA was kept temporarily because it still contains channels.');
+  }
+
+  if (ogCategory && ogRole) {
+    await ogCategory.permissionOverwrites.set([], 'Restrict the existing OG category exclusively to TDCC origin members');
+    await ogCategory.permissionOverwrites.edit(everyone, { ViewChannel: false, Connect: false },
+      'Hide OG category from non-OG members');
+    await ogCategory.permissionOverwrites.edit(ogRole, {
+      ViewChannel: true, ReadMessageHistory: true, SendMessages: true,
+      AttachFiles: true, EmbedLinks: true, Connect: true, Speak: true,
+      UseVAD: true, Stream: true
+    }, 'Allow access to OG members only');
+    for (const role of botRoles.values()) {
+      await ogCategory.permissionOverwrites.edit(role, {
+        ViewChannel: true, ReadMessageHistory: true, SendMessages: true,
+        AttachFiles: true, EmbedLinks: true, ManageMessages: true,
+        Connect: true, Speak: true, UseVAD: true, Stream: true
+      }, 'Allow TDCC bot to manage the OG category');
+    }
+    const ogChildren = guild.channels.cache.filter(ch => ch.parentId === ogCategory.id);
+    for (const channel of ogChildren.values()) await channel.lockPermissions();
+    console.log('Existing OG category secured for role ' + ogRole.name + '; synchronized ' + ogChildren.size + ' channel(s).');
+  } else {
+    console.error('Existing OG category or TDCC origin role not found; OG category permissions were not changed.');
+  }
+
   let createdCategories = 0, createdChannels = 0, movedChannels = 0, syncedChannels = 0;
 
   for (const group of tdccRoomPlan) {
@@ -864,14 +906,9 @@ async function ensureTdccRooms(guild) {
     }, 'Bloquear visibilidade e ligação de membros sem tag TDCC');
 
     const isConflictGroup = group.category.toLowerCase() === 'conflict';
-    const isInternalGroup = group.category.toLowerCase() === 'gestão interna';
     const categoryAccessRoles = new Map([
-      ...(isConflictGroup
-        ? (wipeParticipantRole ? [wipeParticipantRole] : [])
-        : isInternalGroup
-          ? (ogRole ? [ogRole] : [])
-          : memberRoles),
-      ...(isInternalGroup ? [] : [...staffRoles.values()])
+      ...(isConflictGroup ? (wipeParticipantRole ? [wipeParticipantRole] : []) : memberRoles),
+      ...staffRoles.values()
     ].map(role => [role.id, role]));
     for (const role of categoryAccessRoles.values()) {
       const isStaff = staffRoleIds.has(role.id);
@@ -957,7 +994,7 @@ async function ensureTdccRooms(guild) {
     '; canais criados: ' + createdChannels + '; canais reorganizados: ' + movedChannels +
     '; canais sincronizados com a categoria: ' + syncedChannels +
     '; tags gerais: ' + memberRoles.length + '; acesso Conflict: ' + (wipeParticipantRole ? 'Wipe Participant' : 'indisponível') +
-    '; acesso GESTÃO INTERNA: ' + (ogRole ? ogRole.name : 'OG role not found') + '.');
+    '; categoria OG: ' + (ogCategory && ogRole ? 'secured for ' + ogRole.name : 'not found') + '.');
 }
 async function enforceInvitePolicy(guild) {
   const me = await guild.members.fetchMe();
