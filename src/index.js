@@ -1214,81 +1214,109 @@ async function handleCommand(i) {
       : 'O dashboard ainda está a ser configurado. Usa o link que a staff partilhou quando estiver disponível.' });
   }
 
+  if (cmd === 'raid-session-start') {
+    if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Only Leaders and Officers can start a game session.' });
+    const existing = getActiveRaidSession();
+    if (existing) return i.reply({ ephemeral: true, content: 'A game session is already active on server ' + existing.server + '. End it with /raid-session-end before starting another.' });
+    const server = i.options.getString('server').trim();
+    const result = db.prepare("INSERT INTO raid_sessions(server,started_by,status) VALUES(?,?,'active')").run(server, i.user.id);
+    const sessionId = Number(result.lastInsertRowid);
+    await syncRaidResponseMembers(i.guild);
+    await ensureRaidPanel(i.guild);
+    return i.reply({ content: '🎮 **Current game session started.** Server: **' + server + '**. Players must press **I\'m playing** in #🚨・raid-alertas to join this session and receive Raid Response alerts. This is separate from future wipe registrations.' });
+  }
+
+  if (cmd === 'raid-session-end') {
+    if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Only Leaders and Officers can end the current game session.' });
+    const session = getActiveRaidSession();
+    if (!session) return i.reply({ ephemeral: true, content: 'There is no active game session.' });
+    const now = new Date().toISOString();
+    const openRaids = db.prepare("SELECT id FROM raids WHERE session_id=? AND status='open'").all(session.id);
+    db.prepare("UPDATE raid_sessions SET status='ended',ended_at=? WHERE id=? AND status='active'").run(now, session.id);
+    db.prepare("UPDATE raids SET status='resolved',resolved_at=?,resolved_by=? WHERE session_id=? AND status='open'").run(now, i.user.id, session.id);
+    for (const raid of openRaids) await refreshRaidMessage(raid.id);
+    await syncRaidResponseMembers(i.guild);
+    await ensureRaidPanel(i.guild);
+    return i.reply({ content: '🏁 **Game session ended.** Server **' + session.server + '** is now closed. Raid Response roles have been removed from the session participants and any open alerts were closed.' });
+  }
+
+  if (cmd === 'raid-session-location') {
+    if (!i.guild) return i.reply({ ephemeral: true, content: 'This command only works in the TDCC server.' });
+    const session = getActiveRaidSession();
+    if (!session) return i.reply({ ephemeral: true, content: 'There is no active game session. Ask a Leader or Officer to start one.' });
+    const current = getRaidSessionMember(session.id, i.user.id);
+    if (!current) return i.reply({ ephemeral: true, content: 'Press **I\'m playing** in #🚨・raid-alertas before setting your current-session base.' });
+    const district = i.options.getString('district');
+    const settlementNo = i.options.getInteger('settlement');
+    const definition = districts.find(x => x.name === district);
+    if (!definition || !Number.isInteger(settlementNo) || settlementNo < 1 || settlementNo > 51) return i.reply({ ephemeral: true, content: 'Choose a valid district and a settlement number from 1 to 51.' });
+    db.prepare('UPDATE raid_session_members SET district=?,settlement_no=?,tier=?,coord_x=?,coord_y=? WHERE session_id=? AND user_id=?')
+      .run(district, settlementNo, definition.tier, i.options.getNumber('x') === null ? null : String(i.options.getNumber('x')), i.options.getNumber('y') === null ? null : String(i.options.getNumber('y')), session.id, i.user.id);
+    await ensureRaidPanel(i.guild);
+    return i.reply({ ephemeral: true, content: '📍 Current-session base saved: **' + district + ' ' + settlementNo + ' · Tier ' + definition.tier + '** on server **' + session.server + '**. This does not change your next wipe registration.' });
+  }
+
   if (cmd === 'raid-optin' || cmd === 'raid-optout') {
     if (!i.guild) return i.reply({ ephemeral: true, content: 'This command only works in the TDCC server.' });
     await i.deferReply({ ephemeral: true });
     const member = await i.guild.members.fetch(i.user.id);
     const role = i.guild.roles.cache.find(x => x.name === 'Raid Response');
     if (!role) return i.editReply({ content: 'The Raid Response role is missing. Please contact an Officer.' });
+    const session = getActiveRaidSession();
     if (cmd === 'raid-optin') {
-      if (!isActiveWipeParticipant(i.user.id)) return i.editReply({ content: 'You must be registered in the active TDCC wipe to receive Raid Response notifications.' });
+      if (!session || !isRaidSessionParticipant(session.id, i.user.id)) return i.editReply({ content: 'Join the current game session using the panel in #🚨・raid-alertas before enabling notifications.' });
       db.prepare("INSERT INTO raid_preferences(user_id,opted_out) VALUES(?,0) ON CONFLICT(user_id) DO UPDATE SET opted_out=0,updated_at=CURRENT_TIMESTAMP").run(i.user.id);
-      if (!member.roles.cache.has(role.id)) await member.roles.add(role, 'Member re-enabled TDCC raid alert notifications');
-      return i.editReply({ content: '✅ You are subscribed to raid alerts. You will be mentioned whenever reinforcements are requested.' });
+      if (!member.roles.cache.has(role.id)) await member.roles.add(role, 'Member re-enabled current-session raid alert notifications');
+      return i.editReply({ content: '✅ You are subscribed to raid alerts for the current game session on server **' + session.server + '**.' });
     }
     db.prepare("INSERT INTO raid_preferences(user_id,opted_out) VALUES(?,1) ON CONFLICT(user_id) DO UPDATE SET opted_out=1,updated_at=CURRENT_TIMESTAMP").run(i.user.id);
-    if (member.roles.cache.has(role.id)) await member.roles.remove(role, 'Member opted out of TDCC raid alert notifications');
-    return i.editReply({ content: '🔕 You will no longer receive Raid Response mentions. You can still view the alert channel and respond to requests.' });
+    if (member.roles.cache.has(role.id)) await member.roles.remove(role, 'Member opted out of current-session raid alert notifications');
+    return i.editReply({ content: '🔕 You will no longer receive Raid Response mentions. Your current-session registration is unchanged, and you can still respond to requests.' });
   }
 
   if (cmd === 'raid') {
     if (!i.guild) return i.reply({ ephemeral: true, content: 'This command only works in the TDCC server.' });
-    const wipe = latestWipe();
-    if (!wipe) return i.reply({ ephemeral: true, content: 'There is no active wipe right now.' });
-    const details = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipe.id, i.user.id);
+    const session = getActiveRaidSession();
+    if (!session) return i.reply({ ephemeral: true, content: 'There is no active game session right now. A Leader or Officer must start one first.' });
+    const details = getRaidSessionMember(session.id, i.user.id);
     const urgency = i.options.getString('urgency') || 'urgent';
     const note = i.options.getString('details') || '';
     await i.deferReply({ ephemeral: true });
     try {
-      const result = await createRaidAlert(i, wipe, details, urgency, note);
-      return i.editReply({
-        content: '🚨 **Your reinforcements request has been posted!**\n' +
-          'Base: **' + details.district + ' ' + details.settlement_no + ' · Tier ' + details.tier + '**\n' +
-          (result.voiceChannel ? 'Voice call detected: <#' + result.voiceChannel.id + '>\n' : 'You were not in a voice channel when you requested help.\n') +
-          'Follow the responses here: ' + result.messageUrl
-      });
-    } catch (error) {
-      return i.editReply({ content: error.message });
-    }
+      const result = await createRaidAlert(i, session, details, urgency, note);
+      return i.editReply({ content: '🚨 **Your reinforcements request has been posted!**\nServer: **' + session.server + '**\nBase: **' + details.district + ' ' + details.settlement_no + ' · Tier ' + details.tier + '**\n' +
+        (result.voiceChannel ? 'Voice call detected: <#' + result.voiceChannel.id + '>\n' : 'You were not in a voice channel when you requested help.\n') +
+        'Follow the responses here: ' + result.messageUrl });
+    } catch (error) { return i.editReply({ content: error.message }); }
   }
 
   if (cmd === 'raid-status') {
     if (!i.guild) return i.reply({ ephemeral: true, content: 'This command only works in the TDCC server.' });
-    await i.deferReply({ ephemeral: true });
-    const member = await i.guild.members.fetch(i.user.id);
-    const wipe = latestWipe() || latestAnyWipe();
-    if (!wipe || !isWipeParticipant(wipe.id, i.user.id)) return i.editReply({ content: 'This command is only available to members registered in the current TDCC wipe.' });
-    if (!wipe) return i.editReply({ content: 'No wipes have been created yet.' });
-    const openRaids = db.prepare("SELECT * FROM raids WHERE wipe_id=? AND status='open' ORDER BY created_at DESC LIMIT 15").all(wipe.id);
-    if (!openRaids.length) return i.editReply({ content: '✅ There are no open reinforcements requests for this wipe.' });
+    const session = getActiveRaidSession();
+    if (!session) return i.reply({ ephemeral: true, content: 'There is no active game session.' });
+    if (!isRaidSessionParticipant(session.id, i.user.id)) return i.reply({ ephemeral: true, content: 'Join the current game session to view its raid requests.' });
+    const openRaids = db.prepare("SELECT * FROM raids WHERE session_id=? AND status='open' ORDER BY created_at DESC LIMIT 15").all(session.id);
+    if (!openRaids.length) return i.reply({ ephemeral: true, content: '✅ There are no open reinforcements requests for the current session on server **' + session.server + '**.' });
     const lines = openRaids.map(raid => {
-      const link = raid.channel_id && raid.message_id
-        ? 'https://discord.com/channels/' + i.guildId + '/' + raid.channel_id + '/' + raid.message_id
-        : '';
+      const link = raid.channel_id && raid.message_id ? 'https://discord.com/channels/' + i.guildId + '/' + raid.channel_id + '/' + raid.message_id : '';
       const location = raid.district + ' ' + raid.settlement_no + ' · T' + raid.tier;
-      return '• **' + raid.requester_username + '** — ' + location + ' — ' +
-        (raid.urgency === 'urgent' ? '🚨 Urgent' : 'Normal') + (link ? ' · [Open alert](' + link + ')' : '');
+      return '• **' + raid.requester_username + '** — ' + location + ' — ' + (raid.urgency === 'urgent' ? '🚨 Urgent' : 'Normal') + (link ? ' · [Open alert](' + link + ')' : '');
     });
-    return i.editReply({ content: '**🚨 Open raid requests — ' + wipe.title + '**\n' + lines.join('\n') });
+    return i.reply({ ephemeral: true, content: '**🚨 Open raid requests — current session / server ' + session.server + '**\n' + lines.join('\n') });
   }
 
   if (cmd === 'raid-history') {
     if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Only Leaders and Officers can view raid history.' });
-    const wipe = latestWipe() || latestAnyWipe();
-    if (!wipe) return i.reply({ ephemeral: true, content: 'No wipes have been created yet.' });
-    const history = db.prepare(`SELECT r.*,
+    const history = db.prepare(`SELECT r.*,s.server AS session_server,
       (SELECT COUNT(*) FROM raid_responses rr WHERE rr.raid_id=r.id AND rr.response='helping') AS helpers
-      FROM raids r WHERE r.wipe_id=? ORDER BY r.id DESC LIMIT 12`).all(wipe.id);
-    if (!history.length) return i.reply({ ephemeral: true, content: 'There are no raid requests recorded for this wipe yet.' });
+      FROM raids r LEFT JOIN raid_sessions s ON s.id=r.session_id ORDER BY r.id DESC LIMIT 12`).all();
+    if (!history.length) return i.reply({ ephemeral: true, content: 'There are no raid requests recorded yet.' });
     const lines = history.map(r => {
-      const link = r.channel_id && r.message_id
-        ? 'https://discord.com/channels/' + i.guildId + '/' + r.channel_id + '/' + r.message_id
-        : '';
-      return '• #' + r.id + ' **' + r.requester_username + '** — ' + r.district + ' ' + r.settlement_no +
-        ' (T' + r.tier + ') — ' + (r.status === 'open' ? '🟠 Open' : '✅ Resolved') +
-        ' — ' + r.helpers + ' responders' + (link ? ' · [View](' + link + ')' : '');
+      const link = r.channel_id && r.message_id ? 'https://discord.com/channels/' + i.guildId + '/' + r.channel_id + '/' + r.message_id : '';
+      return '• #' + r.id + ' **' + r.requester_username + '** — server ' + (r.session_server || r.server || 'legacy') + ' — ' + r.district + ' ' + r.settlement_no +
+        ' (T' + r.tier + ') — ' + (r.status === 'open' ? '🟠 Open' : '✅ Resolved') + ' — ' + r.helpers + ' responders' + (link ? ' · [View](' + link + ')' : '');
     });
-    return i.reply({ ephemeral: true, content: '**Raid history — ' + wipe.title + '**\n' + lines.join('\n') });
+    return i.reply({ ephemeral: true, content: '**Raid history — last 12 requests**\n' + lines.join('\n') });
   }
 
   if (cmd === 'wipe-start') {
