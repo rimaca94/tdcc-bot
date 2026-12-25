@@ -76,7 +76,7 @@ db.exec([
   'UPDATE votes SET server=(SELECT s.server FROM servers s WHERE s.wipe_id=votes.wipe_id AND s.user_id=votes.user_id) WHERE server IS NULL AND EXISTS(SELECT 1 FROM servers s WHERE s.wipe_id=votes.wipe_id AND s.user_id=votes.user_id)'
 ].join(';\n'));
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildInvites] });
 const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
 const commands = [
   { name: 'wipe-start', description: 'Criar um wipe de 7 dias por defeito (apenas Líder)', options: [
@@ -354,6 +354,89 @@ async function ensureGuildRoles() {
   }
   console.log('Cargos TDCC sincronizados. Portugal PT, España ES, France FR e TDCC origin preservados.');
 }
+
+
+const invitePermission = PermissionFlagsBits.CreateInstantInvite;
+const invitePolicyReason = 'Política TDCC: apenas Officer, Líder e administradores podem criar convites';
+function isInviteAllowedMember(member) {
+  if (!member) return false;
+  if (member.id === member.guild.ownerId) return true;
+  if (member.permissions.has(PermissionFlagsBits.Administrator)) return true;
+  return member.roles.cache.some(role => leaderNames.includes(role.name) || officerNames.includes(role.name));
+}
+async function enforceInvitePolicy(guild) {
+  const me = await guild.members.fetchMe();
+  const canManageRoles = me.permissions.has(PermissionFlagsBits.ManageRoles);
+  const canManageChannels = me.permissions.has(PermissionFlagsBits.ManageChannels);
+  const canManageGuild = me.permissions.has(PermissionFlagsBits.ManageGuild);
+
+  if (canManageRoles) {
+    await guild.roles.fetch();
+    for (const role of guild.roles.cache.values()) {
+      if (role.id === guild.id) continue;
+      const allowed = leaderNames.includes(role.name) || officerNames.includes(role.name) ||
+        role.permissions.has(PermissionFlagsBits.Administrator);
+      const next = allowed ? role.permissions.add(invitePermission) : role.permissions.remove(invitePermission);
+      if (!next.equals(role.permissions)) await role.setPermissions(next, invitePolicyReason);
+    }
+    console.log('Permissão base de criar convites sincronizada: Officer/Líder/Admin.');
+  } else {
+    console.error('Falta Manage Roles para aplicar a regra de convites aos cargos.');
+  }
+
+  if (canManageChannels) {
+    await guild.channels.fetch();
+    let cleaned = 0;
+    for (const channel of guild.channels.cache.values()) {
+      if (!channel.permissionOverwrites) continue;
+      for (const overwrite of channel.permissionOverwrites.cache.values()) {
+        if (overwrite.allow.has(invitePermission) || overwrite.deny.has(invitePermission)) {
+          await channel.permissionOverwrites.edit(overwrite.id, { CreateInstantInvite: null }, invitePolicyReason);
+          cleaned += 1;
+        }
+      }
+    }
+    console.log('Overrides de convite removidos de ' + cleaned + ' permissões de canal.');
+  } else {
+    console.error('Falta Manage Channels para neutralizar exceções de convites nos canais.');
+  }
+
+  const cleanup = db.prepare("SELECT value FROM bot_settings WHERE key='legacy_invites_removed'").get();
+  if (!cleanup || cleanup.value !== '1') {
+    if (!canManageGuild) {
+      console.error('Falta Manage Server para apagar os convites que já existiam. A limpeza será repetida no próximo arranque.');
+    } else {
+      try {
+        const invites = await guild.invites.fetch();
+        let deleted = 0;
+        for (const invite of invites.values()) {
+          await invite.delete('Limpeza inicial de convites antigos TDCC');
+          deleted += 1;
+        }
+        db.prepare("INSERT INTO bot_settings(key,value) VALUES('legacy_invites_removed','1') ON CONFLICT(key) DO UPDATE SET value='1',updated_at=CURRENT_TIMESTAMP").run();
+        console.log('Limpeza inicial concluída: ' + deleted + ' convites antigos apagados.');
+      } catch (error) {
+        console.error('Não foi possível apagar os convites antigos:', error.message);
+      }
+    }
+  }
+}
+client.on(Events.InviteCreate, async invite => {
+  try {
+    const guild = invite.guild;
+    if (!guild) return;
+    const inviterId = invite.inviter?.id || invite.inviterId;
+    const inviter = inviterId ? await guild.members.fetch(inviterId).catch(() => null) : null;
+    if (isInviteAllowedMember(inviter)) {
+      console.log('Convite autorizado criado por ' + inviter.user.tag + '.');
+      return;
+    }
+    await invite.delete('Convites TDCC: criação reservada a Officer/Líder e administradores');
+    console.warn('Convite não autorizado removido. Criador: ' + (inviter?.user.tag || inviterId || 'desconhecido'));
+  } catch (error) {
+    console.error('Falha ao validar/apagar convite novo:', error.message);
+  }
+});
 
 function json(res, status, value, headers = {}) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
@@ -708,6 +791,7 @@ client.once(Events.ClientReady, async c => {
     await rest.put(Routes.applicationGuildCommands(DISCORD_CLIENT_ID, DISCORD_GUILD_ID), { body: commands });
     console.log('Comandos slash TDCC registados.');
     await ensureGuildRoles();
+    await enforceInvitePolicy(await client.guilds.fetch(DISCORD_GUILD_ID));
     await refreshAllPanels();
   } catch (error) {
     console.error('Erro na configuração inicial TDCC:', error);
