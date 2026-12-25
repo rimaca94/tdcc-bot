@@ -1245,21 +1245,22 @@ client.on(Events.InteractionCreate, async i => {
         const raid = getRaid(raidId);
         if (!raid) return i.reply({ ephemeral: true, content: 'Este pedido de raid já não existe.' });
         if (raid.status !== 'open') return i.reply({ ephemeral: true, content: 'Este pedido já foi encerrado.' });
+        await i.deferReply({ ephemeral: true });
 
         if (action === 'resolve') {
           const canResolve = raid.requester_id === i.user.id || await hasAnyRole(i, staffNames);
           if (!canResolve) {
-            return i.reply({ ephemeral: true, content: 'Só quem pediu ajuda ou a staff pode encerrar este alerta.' });
+            return i.editReply({ content: 'Só quem pediu ajuda ou a staff pode encerrar este alerta.' });
           }
           db.prepare("UPDATE raids SET status='resolved',resolved_at=?,resolved_by=? WHERE id=? AND status='open'")
             .run(new Date().toISOString(), i.user.id, raidId);
           await refreshRaidMessage(raidId);
-          return i.reply({ ephemeral: true, content: '🏁 Alerta encerrado. Obrigado a todos os que responderam ao pedido.' });
+          return i.editReply({ content: '🏁 Alerta encerrado. Obrigado a todos os que responderam ao pedido.' });
         }
 
         const member = await i.guild.members.fetch(i.user.id);
         if (!isTdccMember(member)) {
-          return i.reply({ ephemeral: true, content: 'Só membros com tag TDCC podem responder aos pedidos de reforço.' });
+          return i.editReply({ content: 'Só membros com tag TDCC podem responder aos pedidos de reforço.' });
         }
         const response = action === 'help' ? 'helping' : 'unavailable';
         db.prepare(`INSERT INTO raid_responses(raid_id,user_id,username,response,updated_at)
@@ -1268,8 +1269,7 @@ client.on(Events.InteractionCreate, async i => {
           response=excluded.response,updated_at=excluded.updated_at`)
           .run(raidId, i.user.id, i.user.username, response, new Date().toISOString());
         await refreshRaidMessage(raidId);
-        return i.reply({
-          ephemeral: true,
+        return i.editReply({
           content: response === 'helping'
             ? '🏃 Ficaste registado como reforço para ' + raid.requester_username + '.'
             : 'Registámos que não consegues ajudar neste pedido.'
