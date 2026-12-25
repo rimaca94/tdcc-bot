@@ -1551,6 +1551,11 @@ dashboardServer.listen(PORT, '0.0.0.0', () => console.log('Dashboard privado ati
 
 async function handleCommand(i) {
   const cmd = i.commandName;
+  if (!i.guild) return i.reply({ ephemeral: true, content: 'TDCC commands are only available inside the clan server.' });
+  const commandMember = await i.guild.members.fetch(i.user.id).catch(() => null);
+  if (!commandMember || (!isTdccMember(commandMember) && !isCrownAdmin(commandMember))) {
+    return i.reply({ ephemeral: true, content: 'Your TDCC application has not been approved yet. Please complete the form in #📝・candidatura; clan commands unlock after acceptance.' });
+  }
   if (cmd === 'tdcc-help') {
     return i.reply({ ephemeral: true, content:
       '**🐢 TDCC — Ajuda**\n' +
@@ -1958,6 +1963,13 @@ client.on(Events.InteractionCreate, async i => {
       return i.editReply({ content: action === 'approve' ? '✅ Country role created: **' + (role?.name || request.country_name) + '**.' : '❌ Country-role request declined.' });
     }
 
+
+    if (i.guild && (i.isButton() || i.isStringSelectMenu() || i.isModalSubmit())) {
+      const interactionMember = await i.guild.members.fetch(i.user.id).catch(() => null);
+      if (!interactionMember || (!isTdccMember(interactionMember) && !isCrownAdmin(interactionMember))) {
+        return i.reply({ ephemeral: true, content: 'Your TDCC application has not been approved yet. Complete the form in #📝・candidatura to unlock clan interactions.' });
+      }
+    }
 
     if (i.isButton() && i.customId === 'raid_request_help') {
       if (!i.guild) return i.reply({ ephemeral: true, content: 'This button only works in the TDCC server.' });
