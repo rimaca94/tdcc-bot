@@ -1095,7 +1095,7 @@ function clanApplicationPanelEmbed() {
   return new EmbedBuilder()
     .setColor(0x16A6B8)
     .setTitle('🐢 Join Turma do Casco (TDCC)')
-    .setDescription('Welcome to the TDCC Discord! To request access to the clan, complete the application form below.\\n\\nUntil your application is reviewed, this is the only channel available to you. A Leader/admin will review your answers and approve or decline your request.')
+    .setDescription('Welcome to the TDCC Discord! To request access to the clan, complete the application form below.\\n\\nChoose your country using its flag and select the language you prefer. If your country is not listed, choose Other and enter its name; a crown admin will review the request to create a new country tag.\\n\\nUntil your application is approved, this is the only channel available to you.')
     .addFields(
       { name: 'Before you apply', value: 'Please use your real in-game username and answer the questions honestly. You will receive a notification when your application has been reviewed.', inline: false },
       { name: 'What happens next?', value: 'A member of the TDCC leadership team will review your application. If accepted, you will receive the Recruit role and access to the clan server.', inline: false }
@@ -1782,10 +1782,10 @@ client.on(Events.InteractionCreate, async i => {
       const modal = new ModalBuilder().setCustomId('tdcc_clan_application').setTitle('TDCC clan application');
       const gameUsername = new TextInputBuilder().setCustomId('game_username').setStyle(TextInputStyle.Short).setRequired(true).setMinLength(2).setMaxLength(100).setPlaceholder('Your exact Rob Run username');
       const countryMenu = new StringSelectMenuBuilder().setCustomId('country').setPlaceholder('Choose your country flag').setRequired(true)
-        .addOptions(applicationCountries.map(item => ({ label: item.label, value: item.value, emoji: item.emoji })));
+        .addOptions(applicationCountries.map(item => ({ label: item.label, value: item.value, emoji: { name: item.emoji } })));
       const otherCountry = new TextInputBuilder().setCustomId('other_country').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(80).setPlaceholder('Only if you selected Other');
       const languageMenu = new StringSelectMenuBuilder().setCustomId('language').setPlaceholder('Choose the language you prefer').setRequired(true)
-        .addOptions(applicationLanguages.map(item => ({ label: item.label, value: item.value, emoji: item.emoji })));
+        .addOptions(applicationLanguages.map(item => ({ label: item.label, value: item.value, emoji: { name: item.emoji } })));
       const aboutYou = new TextInputBuilder().setCustomId('about_you').setStyle(TextInputStyle.Paragraph).setRequired(true).setMinLength(20).setMaxLength(900).setPlaceholder('Your experience, why you want to join TDCC and when you usually play.');
       modal.addLabelComponents(
         new LabelBuilder().setLabel('Rob Run username').setTextInputComponent(gameUsername),
@@ -1835,9 +1835,8 @@ client.on(Events.InteractionCreate, async i => {
       );
       const reviewMessage = await arrivals.send({ embeds: [clanApplicationReviewEmbed(application)], components: [reviewButtons] });
       db.prepare('UPDATE clan_applications SET application_message_id=? WHERE user_id=?').run(reviewMessage.id, i.user.id);
-      let countryRequestCreated = false;
       if (selectedCountry === 'Other') {
-        let request = db.prepare("SELECT * FROM country_role_requests WHERE user_id=? AND country_name=? AND status='pending' ORDER BY id DESC LIMIT 1").get(i.user.id, country);
+        let request = db.prepare("SELECT * FROM country_role_requests WHERE user_id=? AND country_name=? AND status IN ('pending','approved') ORDER BY id DESC LIMIT 1").get(i.user.id, country);
         if (!request) {
           const inserted = db.prepare("INSERT INTO country_role_requests(user_id,country_name,status) VALUES(?,?,'pending')").run(i.user.id, country);
           request = db.prepare('SELECT * FROM country_role_requests WHERE id=?').get(Number(inserted.lastInsertRowid));
@@ -1847,7 +1846,6 @@ client.on(Events.InteractionCreate, async i => {
           );
           const countryMessage = await arrivals.send({ embeds: [countryRoleRequestEmbed(request)], components: [countryButtons] });
           db.prepare('UPDATE country_role_requests SET message_id=? WHERE id=?').run(countryMessage.id, request.id);
-          countryRequestCreated = true;
         }
       }
       return i.editReply({ content: '✅ Your TDCC application has been submitted. Preferred language: **' + language + '**. A crown admin will review your application in #chegadas.' + (selectedCountry === 'Other' ? ' Your request for a new country role is also waiting for admin approval.' : '') });
