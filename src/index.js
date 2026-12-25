@@ -1616,6 +1616,13 @@ client.once(Events.ClientReady, async c => {
     await ensureGuildRoles();
     const guild = await client.guilds.fetch(DISCORD_GUILD_ID);
     await enforceInvitePolicy(guild);
+    const legacyOpenRaids = db.prepare("SELECT id FROM raids WHERE status='open' AND session_id IS NULL").all();
+    if (legacyOpenRaids.length) {
+      const now = new Date().toISOString();
+      db.prepare("UPDATE raids SET status='resolved',resolved_at=?,resolved_by='system' WHERE status='open' AND session_id IS NULL").run(now);
+      for (const raid of legacyOpenRaids) await refreshRaidMessage(raid.id);
+      console.log('Closed legacy raid alerts not linked to a current game session: ' + legacyOpenRaids.length + '.');
+    }
     await syncRaidResponseMembers(guild);
     await ensureTdccRooms(guild);
     await ensureRaidPanel(guild);
