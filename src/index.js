@@ -486,6 +486,7 @@ async function ensureTdccRooms(guild) {
   }
   await guild.roles.fetch();
   await guild.channels.fetch();
+
   const everyone = guild.roles.everyone;
   const memberRoles = [];
   const seenRoleIds = new Set();
@@ -503,22 +504,10 @@ async function ensureTdccRooms(guild) {
   const staffRoles = guild.roles.cache.filter(role =>
     leaderNames.includes(role.name) || officerNames.includes(role.name)
   );
+  const staffRoleIds = new Set(staffRoles.map(role => role.id));
   let createdCategories = 0, createdChannels = 0, movedChannels = 0;
+
   for (const group of tdccRoomPlan) {
-    const staffRoleIds = new Set(staffRoles.map(role => role.id));
-    const accessRoles = new Map([...memberRoles, ...staffRoles].map(role => [role.id, role]));
-    const categoryOverwrites = [
-      { id: everyone, deny: [PermissionFlagsBits.ViewChannel] },
-      ...[...accessRoles.values()].map(role => {
-        const isStaff = staffRoleIds.has(role.id);
-        const allow = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
-        if (group.kind === 'operations' || isStaff) {
-          allow.push(PermissionFlagsBits.SendMessages, PermissionFlagsBits.AttachFiles, PermissionFlagsBits.EmbedLinks);
-        }
-        if (isStaff) allow.push(PermissionFlagsBits.ManageMessages);
-        return { id: role, allow };
-      })
-    ];
     let category = guild.channels.cache.find(ch =>
       ch.type === ChannelType.GuildCategory && ch.name.toLowerCase() === group.category.toLowerCase()
     );
@@ -526,12 +515,27 @@ async function ensureTdccRooms(guild) {
       category = await guild.channels.create({
         name: group.category,
         type: ChannelType.GuildCategory,
-        permissionOverwrites: categoryOverwrites,
         reason: 'Criar áreas privadas da comunidade TDCC'
       });
       createdCategories += 1;
-    } else {
-      await category.permissionOverwrites.set(categoryOverwrites, 'Aplicar acesso reservado a membros TDCC');
+    }
+
+    // Clear stale overrides, deny @everyone, then explicitly grant access only to TDCC roles.
+    await category.permissionOverwrites.set([], 'Reconfigurar acesso privado das salas TDCC');
+    await category.permissionOverwrites.edit(everyone, { ViewChannel: false },
+      'Ocultar categoria aos membros sem tag TDCC');
+
+    for (const role of memberRoles) {
+      const isStaff = staffRoleIds.has(role.id);
+      const permissions = { ViewChannel: true, ReadMessageHistory: true };
+      if (group.kind === 'operations' || isStaff) {
+        permissions.SendMessages = true;
+        permissions.AttachFiles = true;
+        permissions.EmbedLinks = true;
+      }
+      if (isStaff) permissions.ManageMessages = true;
+      await category.permissionOverwrites.edit(role, permissions,
+        'Permitir acesso reservado a membros TDCC');
     }
 
     for (const spec of group.channels) {
@@ -546,18 +550,22 @@ async function ensureTdccRooms(guild) {
         });
         createdChannels += 1;
       } else if (channel.parentId !== category.id) {
-        await channel.setParent(category.id, { lockPermissions: true, reason: 'Organizar salas na categoria TDCC privada' });
+        await channel.setParent(category.id, {
+          lockPermissions: true,
+          reason: 'Organizar sala na categoria TDCC privada'
+        });
         movedChannels += 1;
       }
-      await channel.permissionOverwrites.set(categoryOverwrites, 'Sincronizar permissões privadas TDCC');
+      // An empty channel overwrite set makes the channel inherit its category's private policy.
+      await channel.permissionOverwrites.set([], 'Herdar permissões privadas da categoria TDCC');
     }
     console.log('Categoria TDCC "' + group.category + '" configurada com ' + group.channels.length + ' salas.');
   }
+
   console.log('Salas TDCC configuradas. Categorias criadas: ' + createdCategories +
     '; canais criados: ' + createdChannels + '; canais reorganizados: ' + movedChannels +
     '; tags autorizadas: ' + memberRoles.length + '.');
 }
-
 async function enforceInvitePolicy(guild) {
   const me = await guild.members.fetchMe();
   const canManageRoles = me.permissions.has(PermissionFlagsBits.ManageRoles);
