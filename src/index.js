@@ -504,15 +504,15 @@ async function createRaidAlert(interaction, session, details, urgency, note) {
   }
   const alertChannel = interaction.guild.channels.cache.find(ch => ch.name === '🚨・raid-alertas' && ch.type === ChannelType.GuildText);
   if (!alertChannel) throw new Error('The #🚨-raid-alertas channel does not exist. Please ask an Officer to check the channel setup.');
-  const fallbackWipe = latestAnyWipe();
-  if (!fallbackWipe) throw new Error('Create a TDCC wipe once before using raid history.');
+  const sessionWipe = getWipe(session.wipe_id);
+  if (!sessionWipe) throw new Error('The active game session is not linked to a valid wipe. Ask a Leader or Officer to restart the session and select the correct wipe.');
   const voiceChannel = member.voice?.channel || null;
   const raidId = Number(db.prepare(`INSERT INTO raids(
     wipe_id,session_id,requester_id,requester_username,urgency,server,district,settlement_no,tier,
     coord_x,coord_y,voice_channel_id,voice_channel_name,details,status,created_at
   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'open',?)`)
     .run(
-      fallbackWipe.id, session.id, interaction.user.id, interaction.user.username, urgency,
+      sessionWipe.id, session.id, interaction.user.id, interaction.user.username, urgency,
       session.server, details.district, details.settlement_no, details.tier,
       details.coord_x || null, details.coord_y || null,
       voiceChannel?.id || null, voiceChannel?.name || null,
@@ -1438,6 +1438,8 @@ async function handleCommand(i) {
   if (cmd === 'wipe-vote') {
     const vote = i.options.getString('voto'), country = i.options.getString('pais');
     setVote(wipe.id, i.user.id, i.user.username, vote, country);
+    try { await syncWipeMembershipToSession(i.guild, wipe.id); }
+    catch (error) { console.warn('Current wipe membership sync after vote failed:', error.message); }
     if (country) {
       try { await setCountryDiscordRole(i.user.id, country); }
       catch (error) { console.warn('Tag de país não atualizada:', error.message); }
@@ -1463,6 +1465,8 @@ async function handleCommand(i) {
       district, settlementNo: number,
       x: x === null ? null : String(x), y: y === null ? null : String(y)
     });
+    try { await syncWipeMembershipToSession(i.guild, wipe.id); }
+    catch (error) { console.warn('Current wipe location sync failed:', error.message); }
     await refreshPanel(wipe.id);
     const tier = districts.find(d => d.name === district)?.tier;
     return i.reply({ ephemeral: true, content: '📍 Localização atualizada para **' + district + ' ' + number + '** · Tier ' + tier + '. O histórico de progressão foi guardado.' });
@@ -1492,36 +1496,6 @@ async function handleCommand(i) {
 client.on(Events.InteractionCreate, async i => {
   try {
     if (i.isChatInputCommand()) return await handleCommand(i);
-
-    if (i.isButton() && i.customId === 'raid_session_join') {
-      if (!i.guild) return i.reply({ ephemeral: true, content: 'This button only works in the TDCC server.' });
-      await i.deferReply({ ephemeral: true });
-      const session = getActiveRaidSession();
-      if (!session) return i.editReply({ content: 'There is no active game session. Ask a Leader or Officer to start one.' });
-      const member = await i.guild.members.fetch(i.user.id);
-      if (!isTdccMember(member)) return i.editReply({ content: 'Only TDCC members can join the current game session.' });
-      if (isRaidSessionParticipant(session.id, i.user.id)) return i.editReply({ content: 'You are already registered in the current session on server ' + session.server + '.' });
-      db.prepare('INSERT INTO raid_session_members(session_id,user_id,username) VALUES(?,?,?)').run(session.id, i.user.id, i.user.username);
-      await syncRaidResponseUser(i.user.id, i.guild);
-      await ensureRaidPanel(i.guild);
-      return i.editReply({ content: '🎮 You joined the current game session on server ' + session.server + '. Now use /raid-session-location to save your current base before requesting reinforcements.' });
-    }
-
-    if (i.isButton() && i.customId === 'raid_session_leave') {
-      if (!i.guild) return i.reply({ ephemeral: true, content: 'This button only works in the TDCC server.' });
-      await i.deferReply({ ephemeral: true });
-      const session = getActiveRaidSession();
-      if (!session) return i.editReply({ content: 'There is no active game session.' });
-      if (!isRaidSessionParticipant(session.id, i.user.id)) return i.editReply({ content: 'You are not registered in the current game session.' });
-      const now = new Date().toISOString();
-      const openRaids = db.prepare("SELECT id FROM raids WHERE session_id=? AND requester_id=? AND status='open'").all(session.id, i.user.id);
-      db.prepare('DELETE FROM raid_session_members WHERE session_id=? AND user_id=?').run(session.id, i.user.id);
-      db.prepare("UPDATE raids SET status='resolved',resolved_at=?,resolved_by=? WHERE session_id=? AND requester_id=? AND status='open'").run(now, i.user.id, session.id, i.user.id);
-      for (const raid of openRaids) await refreshRaidMessage(raid.id);
-      await syncRaidResponseUser(i.user.id, i.guild);
-      await ensureRaidPanel(i.guild);
-      return i.editReply({ content: '🚪 You left the current game session. You will no longer receive Raid Response notifications.' });
-    }
 
     if (i.isButton() && i.customId === 'raid_request_help') {
       if (!i.guild) return i.reply({ ephemeral: true, content: 'This button only works in the TDCC server.' });
