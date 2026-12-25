@@ -1250,6 +1250,8 @@ const dashboardServer = http.createServer(async (req, res) => {
         catch (error) { console.warn('Tag de país não sincronizada:', error.message); }
       }
       if (body.rank !== undefined) await setRankDiscordRole(userId, body.rank || null);
+      try { await syncWipeMembershipToSession(await client.guilds.fetch(DISCORD_GUILD_ID), wipe.id); }
+      catch (error) { console.warn('Current wipe dashboard membership sync failed:', error.message); }
       await refreshPanel(wipe.id);
       return json(res, 200, { ok: true });
     }
@@ -1685,6 +1687,14 @@ client.once(Events.ClientReady, async c => {
       db.prepare("UPDATE raids SET status='resolved',resolved_at=?,resolved_by='system' WHERE status='open' AND session_id IS NULL").run(now);
       for (const raid of legacyOpenRaids) await refreshRaidMessage(raid.id);
       console.log('Closed legacy raid alerts not linked to a current game session: ' + legacyOpenRaids.length + '.');
+    }
+    const currentSession = getActiveRaidSession();
+    if (currentSession && !currentSession.wipe_id) {
+      db.prepare("UPDATE raid_sessions SET status='ended',ended_at=? WHERE id=? AND status='active'")
+        .run(new Date().toISOString(), currentSession.id);
+      console.warn('Closed legacy current game session without a selected wipe.');
+    } else if (currentSession?.wipe_id) {
+      syncRaidSessionMembersFromWipe(currentSession.id, currentSession.wipe_id);
     }
     await syncRaidResponseMembers(guild);
     await ensureTdccRooms(guild);
