@@ -523,26 +523,38 @@ function statusEmbed(wipe) {
     return name + ' · ' + shortCountry(person.country) + ' · S:' + server + ' · ' + settlement + tier + coords;
   };
   const fields = [];
-  const appendGroups = (title, items, formatter, groupSize = 8) => {
+  const appendGroups = (title, items, formatter, maxFieldLength = 1000) => {
     if (!items.length) { fields.push({ name: title, value: '—', inline: false }); return; }
-    for (let start = 0; start < items.length; start += groupSize) {
-      const group = items.slice(start, start + groupSize);
-      fields.push({
-        name: items.length > groupSize ? title + ' (' + (start + 1) + '–' + (start + group.length) + ')' : title,
-        value: group.map((item, index) => (start + index + 1) + '. ' + formatter(item)).join('\n').slice(0, 1024),
-        inline: false
-      });
-    }
+    let group = [], groupLength = 0, groupStart = 0;
+    const flushGroup = () => {
+      if (!group.length) return;
+      const end = groupStart + group.length;
+      const suffix = groupStart === 0
+        ? (end < items.length ? ' (' + (groupStart + 1) + '–' + end + ')' : '')
+        : ' (continuação ' + (groupStart + 1) + '–' + end + ')';
+      fields.push({ name: title + suffix, value: group.join('\n'), inline: false });
+      groupStart = end;
+      group = [];
+      groupLength = 0;
+    };
+    items.forEach((item, index) => {
+      const line = (index + 1) + '. ' + formatter(item);
+      const extraLength = line.length + (group.length ? 1 : 0);
+      if (group.length && groupLength + extraLength > maxFieldLength) flushGroup();
+      group.push(line.slice(0, 1024));
+      groupLength += line.length + (group.length > 1 ? 1 : 0);
+    });
+    flushGroup();
   };
   appendGroups('✅ Confirmados (' + stats.confirmed + '/' + CAPACITY + ')',
-    entries.filter(x => x.state === 'confirmed'), compact, 8);
+    entries.filter(x => x.state === 'confirmed'), compact);
   appendGroups('⏳ Lista de espera (' + stats.waiting + ')',
-    entries.filter(x => x.state === 'waiting'), compact, 8);
+    entries.filter(x => x.state === 'waiting'), compact);
   const maybe = entries.filter(x => x.vote === 'maybe');
   if (maybe.length) appendGroups('🤔 Talvez (' + stats.maybe + ')', maybe.slice(0, 8),
-    x => String(x.username).slice(0, 24) + (x.country ? ' · ' + shortCountry(x.country) : ''), 8);
+    x => String(x.username).slice(0, 24) + (x.country ? ' · ' + shortCountry(x.country) : ''));
   if (detailsOnly.length) appendGroups('📍 Dados de jogo sem disponibilidade (' + detailsOnly.length + ')',
-    detailsOnly, compact, 8);
+    detailsOnly, compact);
   const recentMoves = db.prepare('SELECT * FROM settlement_history WHERE wipe_id=? ORDER BY id DESC LIMIT 6').all(wipe.id).reverse();
   if (recentMoves.length) {
     fields.push({
