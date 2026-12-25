@@ -110,7 +110,7 @@ db.prepare("SELECT * FROM game_details WHERE settlement IS NOT NULL AND district
 });
 
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildInvites, GatewayIntentBits.GuildVoiceStates] });
+const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildInvites, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMembers] });
 const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
 const commands = [
   { name: 'wipe-start', description: 'Criar um wipe de 7 dias por defeito (apenas Líder)', options: [
@@ -1510,7 +1510,7 @@ client.once(Events.ClientReady, async c => {
     await ensureGuildRoles();
     const guild = await client.guilds.fetch(DISCORD_GUILD_ID);
     await enforceInvitePolicy(guild);
-    // Bulk member subscription sync is run after the Server Members Intent is enabled.
+    await syncRaidResponseMembers(guild);
     await ensureTdccRooms(guild);
     await ensureRaidPanel(guild);
     await refreshAllPanels();
