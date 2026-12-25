@@ -710,6 +710,25 @@ async function findRoleByNames(guild, aliases) {
   await guild.roles.fetch();
   return guild.roles.cache.find(role => aliases.includes(role.name)) || null;
 }
+async function ensureApplicationCountryRole(guild, country) {
+  const knownAliases = countryRoleAliases[country];
+  if (knownAliases) {
+    const existing = await findRoleByNames(guild, knownAliases);
+    if (existing) return existing;
+  }
+  const spec = countryRoleSpecs.find(item => item.aliases.includes(country) || item.name === country);
+  const roleName = spec?.name || ('🌍 ' + String(country).trim().slice(0, 80));
+  const existing = await findRoleByNames(guild, [roleName]);
+  if (existing) return existing;
+  return guild.roles.create({ name: roleName, color: spec?.color || 0x95A5A6, hoist: false, mentionable: false, reason: 'Country tag selected by an approved TDCC clan applicant' });
+}
+async function ensureApplicationLanguageRole(guild, language) {
+  const roleName = languageRoleNames[language];
+  if (!roleName) return null;
+  const existing = await findRoleByNames(guild, [roleName]);
+  if (existing) return existing;
+  return guild.roles.create({ name: roleName, color: 0x5865F2, hoist: false, mentionable: false, reason: 'Language tag selected by an approved TDCC clan applicant' });
+}
 async function setCountryDiscordRole(userId, country) {
   const guild = await client.guilds.fetch(DISCORD_GUILD_ID);
   const member = await guild.members.fetch(userId);
@@ -778,6 +797,11 @@ async function ensureGuildRoles() {
         reason: 'Configuração de tags de país TDCC'
       });
       console.log('Tag de país criada: ' + spec.name);
+    }
+  }
+  for (const spec of languageRoleSpecs) {
+    if (!(await findRoleByNames(guild, [spec.name]))) {
+      await guild.roles.create({ name: spec.name, color: spec.color, hoist: false, mentionable: false, reason: 'Tags de idioma selecionadas na candidatura TDCC' });
     }
   }
   let raidRole = await findRoleByNames(guild, ['Raid Response']);
