@@ -137,6 +137,16 @@ const commands = [
   { name: 'wipe-reopen', description: 'Reabrir inscrições (Líder/Officer)' },
   { name: 'tdcc-painel', description: 'Publicar ou atualizar painel de inscrição' },
   { name: 'tdcc-dashboard', description: 'Ver o link do dashboard privado' },
+  { name: 'raid', description: 'Pedir reforços: a tua base está a ser raidada', options: [
+    { name: 'urgencia', description: 'Prioridade do pedido', type: 3, required: false, choices: [
+      { name: '🚨 Urgente', value: 'urgent' }, { name: 'Normal', value: 'normal' }
+    ]},
+    { name: 'detalhes', description: 'Informação adicional para quem vai ajudar', type: 3, required: false, max_length: 200 }
+  ]},
+  { name: 'raid-status', description: 'Ver pedidos de reforço em aberto neste wipe' },
+  { name: 'raid-optin', description: 'Receber menções dos alertas de raid' },
+  { name: 'raid-optout', description: 'Deixar de receber menções dos alertas de raid' },
+  { name: 'raid-history', description: 'Consultar histórico de pedidos de raid (staff)' },
   { name: 'tdcc-help', description: 'Ajuda do TDCC Bot' }
 ];
 
@@ -451,6 +461,7 @@ function isInviteAllowedMember(member) {
 
 const tdccRoomMembershipAliases = [
   ...Object.values(rankAliases).flat(),
+  'Raid Response',
   'Portugal PT', 'Portugal', 'España ES', 'Espanha', 'France FR',
   '🇵🇱 Polónia', 'Polónia', '🇨🇭 Suíça', 'Suíça', '🇸🇪 Suécia', 'Suécia'
 ];
@@ -460,6 +471,7 @@ const tdccRoomPlan = [
     kind: 'operations',
     channels: [
       { name: '🟩・conflict-claim', type: ChannelType.GuildText },
+      { name: '🚨・raid-alertas', type: ChannelType.GuildText, raidAlerts: true },
       { name: '🔥・district-fight', type: ChannelType.GuildVoice, userLimit: 12 },
       { name: '🏦・looty-bay-bank', type: ChannelType.GuildVoice, userLimit: 12 },
       { name: '🎨・art-gallery', type: ChannelType.GuildVoice, userLimit: 12 },
