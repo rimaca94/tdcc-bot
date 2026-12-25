@@ -585,7 +585,7 @@ async function handleCommand(i) {
         await message.edit({ embeds: [statusEmbed(wipe)], components: panelComponents(wipe) });
       } catch { message = null; }
     }
-    if (!message) message = await i.channel.send({ embeds: [statusEmbed(wipe)], components: panelComponents() });
+    if (!message) message = await i.channel.send({ embeds: [statusEmbed(wipe)], components: panelComponents(wipe) });
     db.prepare('INSERT INTO panel_messages(wipe_id,channel_id,message_id) VALUES(?,?,?) ON CONFLICT(wipe_id) DO UPDATE SET channel_id=excluded.channel_id,message_id=excluded.message_id')
       .run(wipe.id, i.channelId, message.id);
     return i.reply({ ephemeral: true, content: 'Painel de inscrições publicado/atualizado e ligado ao wipe ' + wipe.title + '.' });
