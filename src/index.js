@@ -299,16 +299,67 @@ function raidComponents(raidId, disabled = false) {
     )
   ];
 }
-function raidRequestComponents() {
+function getRaidWindowState(wipe, now = Date.now()) {
+  if (!wipe) return { available: false, state: 'no-wipe', message: 'There is no active wipe right now.' };
+  const startsAt = new Date(wipe.starts_at).getTime();
+  const endsAt = new Date(wipe.ends_at).getTime();
+  if (!Number.isFinite(startsAt)) {
+    return { available: false, state: 'invalid', message: 'The active wipe has an invalid start date. Please contact an Officer.' };
+  }
+  if (now < startsAt) {
+    return {
+      available: false,
+      state: 'upcoming',
+      startsAt,
+      message: '🚫 Raid alerts are not available yet. This wipe starts on **' + formatDate(wipe.starts_at) + '** (Lisbon time). You can still update your registration and game details in the meantime.'
+    };
+  }
+  if (Number.isFinite(endsAt) && now >= endsAt) {
+    return { available: false, state: 'ended', endsAt, message: '🚫 This wipe has already ended. Raid alerts are no longer available for it.' };
+  }
+  return { available: true, state: 'live', startsAt, endsAt };
+}
+let raidPanelEnableTimer = null;
+function scheduleRaidPanelEnable(guild, wipe) {
+  if (raidPanelEnableTimer) clearTimeout(raidPanelEnableTimer);
+  const window = getRaidWindowState(wipe);
+  if (window.state !== 'upcoming') return;
+  const delay = Math.max(0, window.startsAt - Date.now() + 1000);
+  raidPanelEnableTimer = setTimeout(async () => {
+    const currentWipe = latestWipe();
+    if (!currentWipe || currentWipe.id !== wipe.id) return;
+    if (Date.now() < window.startsAt) {
+      scheduleRaidPanelEnable(guild, currentWipe);
+      return;
+    }
+    try {
+      await ensureRaidPanel(guild);
+      console.log('Raid request button automatically enabled: wipe has started.');
+    } catch (error) {
+      console.error('Could not enable raid request button at wipe start: ' + error.message);
+    }
+  }, Math.min(delay, 2147480000));
+}
+function raidRequestComponents(disabled = false) {
   return [new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('raid_request_help').setLabel('I AM BEING RAIDED').setEmoji('🚨').setStyle(ButtonStyle.Danger)
+    new ButtonBuilder().setCustomId('raid_request_help').setLabel('I AM BEING RAIDED').setEmoji('🚨').setStyle(ButtonStyle.Danger).setDisabled(disabled)
   )];
 }
-function raidPanelEmbed() {
+function raidPanelEmbed(wipe, window) {
+  const availabilityText = window.state === 'upcoming'
+    ? '**Raid requests unlock automatically when the wipe starts on ' + formatDate(wipe.starts_at) + ' (Lisbon time).**'
+    : window.state === 'ended'
+      ? '**This wipe has ended. Raid requests are closed.**'
+      : window.state === 'no-wipe'
+        ? '**There is no active wipe at the moment.**'
+        : '**Under attack? Request reinforcements with one click.**';
   return new EmbedBuilder()
-    .setColor(0xD94B55)
+    .setColor(window.available ? 0xD94B55 : 0x65727C)
     .setTitle('🚨 TDCC · RAID RESPONSE')
-    .setDescription('**Under attack? Request reinforcements with one click.**\n\nPress the button below and the bot will publish your raid alert, notify all subscribed TDCC members, and include your registered base, server and current voice channel.')
+    .setDescription(availabilityText + '\n\n' +
+      (window.available
+        ? 'Press the button below and the bot will publish your raid alert, notify all subscribed wipe participants, and include your registered base, server and current voice channel.'
+        : 'You can still update your registration and game details before the wipe begins.'))
     .addFields(
       { name: 'Before requesting help', value: 'Register your location with `/wipe-settlement` and your server with `/wipe-server`. Join a voice channel so responders can join your call automatically.', inline: false },
       { name: 'Need to change notifications?', value: 'Members with the `Raid Response` role receive these notifications. Use `/raid-optout` to stop notifications or `/raid-optin` to re-enable them.', inline: false }
@@ -321,10 +372,13 @@ async function ensureRaidPanel(guild) {
     console.error('Raid alerts channel not found; persistent request panel was not published.');
     return;
   }
+  const wipe = latestWipe();
+  const window = getRaidWindowState(wipe);
+  scheduleRaidPanelEnable(guild, wipe);
   const savedId = db.prepare("SELECT value FROM bot_settings WHERE key='raid_panel_message_id'").get()?.value;
   let message = null;
   if (savedId) message = await channel.messages.fetch(savedId).catch(() => null);
-  const payload = { embeds: [raidPanelEmbed()], components: raidRequestComponents() };
+  const payload = { embeds: [raidPanelEmbed(wipe, window)], components: raidRequestComponents(!window.available) };
   if (message) {
     await message.edit(payload);
     console.log('Persistent raid request panel updated.');
@@ -432,16 +486,8 @@ client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
   }
 });
 async function createRaidAlert(interaction, wipe, details, urgency, note) {
-  const now = Date.now();
-  const startsAt = new Date(wipe.starts_at).getTime();
-  const endsAt = new Date(wipe.ends_at).getTime();
-  if (!Number.isFinite(startsAt)) throw new Error('The active wipe has an invalid start date. Please contact an Officer.');
-  if (now < startsAt) {
-    throw new Error('🚫 Raid alerts are not available yet. This wipe starts on **' + formatDate(wipe.starts_at) + '** (Lisbon time). You can still update your registration and game details in the meantime.');
-  }
-  if (Number.isFinite(endsAt) && now >= endsAt) {
-    throw new Error('🚫 This wipe has already ended. Raid alerts are no longer available for it.');
-  }
+  const raidWindow = getRaidWindowState(wipe);
+  if (!raidWindow.available) throw new Error(raidWindow.message);
   const member = await interaction.guild.members.fetch(interaction.user.id);
   if (!isWipeParticipant(wipe.id, interaction.user.id)) throw new Error('You must be registered in this wipe to request raid reinforcements.');
   const active = db.prepare("SELECT id,channel_id,message_id FROM raids WHERE wipe_id=? AND requester_id=? AND status='open' ORDER BY id DESC LIMIT 1")
