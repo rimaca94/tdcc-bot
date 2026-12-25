@@ -156,8 +156,11 @@ function updateGameDetails(wipeId, userId, username, values) {
   const now = new Date().toISOString();
   db.prepare(`INSERT INTO game_details(wipe_id,user_id,username,server,settlement,coord_x,coord_y,updated_at)
     VALUES(?,?,?,?,?,?,?,?)
-    ON CONFLICT(wipe_id,user_id) DO UPDATE SET username=excluded.username,server=excluded.server,
-    settlement=excluded.settlement,coord_x=excluded.coord_x,coord_y=excluded.coord_y,updated_at=excluded.updated_at`)
+    ON CONFLICT(wipe_id,user_id) DO UPDATE SET username=excluded.username,
+    server=COALESCE(excluded.server,game_details.server),
+    settlement=COALESCE(excluded.settlement,game_details.settlement),
+    coord_x=COALESCE(excluded.coord_x,game_details.coord_x),
+    coord_y=COALESCE(excluded.coord_y,game_details.coord_y),updated_at=excluded.updated_at`)
     .run(wipeId, userId, username, values.server || null, values.settlement || null,
       values.x || null, values.y || null, now);
   upsertProfile(userId, username, null);
@@ -189,8 +192,9 @@ function formatDate(value) {
 }
 function statusEmbed(wipe) {
   const entries = roster(wipe.id), stats = statsFor(wipe.id);
-  const detailsOnly = db.prepare(`SELECT g.* FROM game_details g
+  const detailsOnly = db.prepare(`SELECT g.*,p.country FROM game_details g
     LEFT JOIN votes v ON v.wipe_id=g.wipe_id AND v.user_id=g.user_id
+    LEFT JOIN profiles p ON p.user_id=g.user_id
     WHERE g.wipe_id=? AND v.user_id IS NULL ORDER BY g.updated_at DESC`).all(wipe.id);
   const shortCountry = value => ({ Portugal: 'PT', Polónia: 'PL', Suíça: 'CH', Suécia: 'SE', Espanha: 'ES' }[value] || '—');
   const compact = person => {
@@ -370,11 +374,15 @@ async function enforceInvitePolicy(guild) {
   const canManageRoles = me.permissions.has(PermissionFlagsBits.ManageRoles);
   const canManageChannels = me.permissions.has(PermissionFlagsBits.ManageChannels);
   const canManageGuild = me.permissions.has(PermissionFlagsBits.ManageGuild);
+  console.log('Permissões para convites: ManageRoles=' + canManageRoles +
+    ', ManageChannels=' + canManageChannels + ', ManageServer=' + canManageGuild + '.');
 
   if (canManageRoles) {
     await guild.roles.fetch();
+    const botRoleIds = new Set(me.roles.cache.map(role => role.id));
     let roleChanges = 0, roleErrors = 0;
     for (const role of guild.roles.cache.values()) {
+      if (botRoleIds.has(role.id)) continue;
       const allowed = leaderNames.includes(role.name) || officerNames.includes(role.name) ||
         role.permissions.has(PermissionFlagsBits.Administrator);
       const next = allowed ? role.permissions.add(invitePermission) : role.permissions.remove(invitePermission);
@@ -414,6 +422,7 @@ async function enforceInvitePolicy(guild) {
   }
 
   const cleanup = db.prepare("SELECT value FROM bot_settings WHERE key='legacy_invites_removed'").get();
+  console.log('Estado da limpeza de convites antigos: ' + (cleanup?.value || 'pendente') + '.');
   if (!cleanup || cleanup.value !== '1') {
     if (!canManageGuild) {
       console.error('Falta Manage Server para apagar os convites que já existiam. A limpeza será repetida no próximo arranque.');
