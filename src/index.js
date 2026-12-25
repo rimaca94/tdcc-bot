@@ -355,7 +355,7 @@ function isTdccMember(member) {
 }
 function isWipeParticipant(wipeId, userId) {
   if (!wipeId || !userId) return false;
-  return Boolean(db.prepare('SELECT 1 FROM votes WHERE wipe_id=? AND user_id=?').get(wipeId, userId));
+  return Boolean(db.prepare("SELECT 1 FROM votes WHERE wipe_id=? AND user_id=? AND vote IN ('yes','maybe')").get(wipeId, userId));
 }
 function isActiveWipeParticipant(userId) {
   const wipe = latestWipe();
