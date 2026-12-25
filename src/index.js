@@ -20,6 +20,22 @@ const CAPACITY = 50;
 const DEFAULT_DURATION_DAYS = 7;
 
 const countries = ['Portugal', 'Polónia', 'Suíça', 'Suécia', 'Espanha'];
+const districts = [
+  { name: 'Rustvale', tier: 1 }, { name: 'Fairfield', tier: 1 },
+  { name: 'Dustbowl', tier: 1 }, { name: 'Redstone', tier: 1 },
+  { name: 'Loneford', tier: 1 }, { name: 'Cascadas', tier: 1 },
+  { name: 'Fallrock', tier: 2 }, { name: 'Rivertown', tier: 2 },
+  { name: 'El Peso', tier: 2 }, { name: 'Highlands', tier: 3 }
+];
+function normalizeSettlement(input) {
+  const match = String(input || '').trim().match(/^(.+?)\s*(?:#|-)?\s*(\d{1,2})$/);
+  if (!match) throw new Error('Indica o distrito e o número, por exemplo: Highlands 45.');
+  const district = districts.find(x => x.name.toLowerCase() === match[1].trim().toLowerCase());
+  const number = Number(match[2]);
+  if (!district) throw new Error('Distrito inválido. Escolhe um dos 10 distritos do mapa.');
+  if (!Number.isInteger(number) || number < 1 || number > 51) throw new Error('O número do settlement tem de estar entre 1 e 51.');
+  return { district: district.name, number, tier: district.tier, label: district.name + ' ' + number };
+}
 const ranks = ['👑 Líder', '🛡️ Officer', '🏆 TDCC origin', '⚔️ Fighter', '🐣 Recruta'];
 const rankAliases = {
   '👑 Líder': ['👑 Líder', 'Líder'],
@@ -69,6 +85,7 @@ db.exec([
   'CREATE TABLE IF NOT EXISTS profiles (user_id TEXT PRIMARY KEY, username TEXT NOT NULL, country TEXT, rank TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
   'CREATE TABLE IF NOT EXISTS panel_messages (wipe_id INTEGER PRIMARY KEY, channel_id TEXT NOT NULL, message_id TEXT NOT NULL, FOREIGN KEY(wipe_id) REFERENCES wipes(id))',
   'CREATE TABLE IF NOT EXISTS game_details (wipe_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, server TEXT, settlement TEXT, coord_x TEXT, coord_y TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(wipe_id,user_id), FOREIGN KEY(wipe_id) REFERENCES wipes(id))',
+  'CREATE TABLE IF NOT EXISTS settlement_history (id INTEGER PRIMARY KEY AUTOINCREMENT, wipe_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, from_district TEXT, from_number INTEGER, from_tier INTEGER, to_district TEXT NOT NULL, to_number INTEGER NOT NULL, to_tier INTEGER NOT NULL, changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, source TEXT NOT NULL DEFAULT "discord", FOREIGN KEY(wipe_id) REFERENCES wipes(id))',
   'CREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
   'INSERT OR IGNORE INTO profiles(user_id,username,country) SELECT v.user_id,v.username,v.country FROM votes v WHERE v.rowid IN (SELECT MAX(rowid) FROM votes GROUP BY user_id)',
   'INSERT OR IGNORE INTO game_details(wipe_id,user_id,username,server,settlement,coord_x,coord_y,updated_at) SELECT wipe_id,user_id,username,server,settlement,coord_x,coord_y,COALESCE(updated_at,joined_at) FROM votes WHERE server IS NOT NULL OR settlement IS NOT NULL OR coord_x IS NOT NULL OR coord_y IS NOT NULL',
@@ -76,6 +93,17 @@ db.exec([
   'UPDATE votes SET updated_at=COALESCE(updated_at,joined_at) WHERE updated_at IS NULL',
   'UPDATE votes SET server=(SELECT s.server FROM servers s WHERE s.wipe_id=votes.wipe_id AND s.user_id=votes.user_id) WHERE server IS NULL AND EXISTS(SELECT 1 FROM servers s WHERE s.wipe_id=votes.wipe_id AND s.user_id=votes.user_id)'
 ].join(';\n'));
+ensureColumn('game_details', 'district', 'TEXT');
+ensureColumn('game_details', 'settlement_no', 'INTEGER');
+ensureColumn('game_details', 'tier', 'INTEGER');
+db.prepare("SELECT * FROM game_details WHERE settlement IS NOT NULL AND district IS NULL").all().forEach(row => {
+  try {
+    const parsed = normalizeSettlement(row.settlement);
+    db.prepare('UPDATE game_details SET district=?,settlement_no=?,tier=?,settlement=? WHERE wipe_id=? AND user_id=?')
+      .run(parsed.district, parsed.number, parsed.tier, parsed.label, row.wipe_id, row.user_id);
+  } catch { /* legacy free-text values remain visible, but are not treated as verified map locations */ }
+});
+
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildInvites] });
 const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
@@ -92,8 +120,10 @@ const commands = [
   { name: 'wipe-server', description: 'Indicar o servidor onde vais jogar', options: [
     { name: 'servidor', description: 'Nome/número do servidor', type: 3, required: true }
   ]},
-  { name: 'wipe-settlement', description: 'Indicar ou atualizar o teu settlement', options: [
-    { name: 'nome', description: 'Nome do settlement', type: 3, required: true },
+  { name: 'wipe-settlement', description: 'Atualizar distrito, número e localização da tua casa', options: [
+    { name: 'distrito', description: 'Distrito onde tens casa', type: 3, required: true,
+      choices: districts.map(x => ({ name: x.name + ' · Tier ' + x.tier, value: x.name })) },
+    { name: 'numero', description: 'Número do settlement (1 a 51)', type: 4, required: true, min_value: 1, max_value: 51 },
     { name: 'x', description: 'Coordenada X (opcional)', type: 10, required: false },
     { name: 'y', description: 'Coordenada Y (opcional)', type: 10, required: false }
   ]},
@@ -115,7 +145,7 @@ function upsertProfile(userId, username, country) {
     .run(userId, username, country || null);
 }
 function rawRows(wipeId) {
-  return db.prepare("SELECT v.wipe_id,v.user_id,v.username,v.vote,v.country,v.joined_at,v.yes_since,v.updated_at,g.server,g.settlement,g.coord_x,g.coord_y,p.rank AS rank FROM votes v LEFT JOIN profiles p ON p.user_id=v.user_id LEFT JOIN game_details g ON g.wipe_id=v.wipe_id AND g.user_id=v.user_id WHERE v.wipe_id=? ORDER BY CASE v.vote WHEN 'yes' THEN 0 WHEN 'maybe' THEN 1 ELSE 2 END,CASE WHEN v.vote='yes' THEN COALESCE(v.yes_since,v.joined_at) ELSE v.joined_at END,v.joined_at").all(wipeId);
+  return db.prepare("SELECT v.wipe_id,v.user_id,v.username,v.vote,v.country,v.joined_at,v.yes_since,v.updated_at,g.server,g.settlement,g.district,g.settlement_no,g.tier,g.coord_x,g.coord_y,p.rank AS rank FROM votes v LEFT JOIN profiles p ON p.user_id=v.user_id LEFT JOIN game_details g ON g.wipe_id=v.wipe_id AND g.user_id=v.user_id WHERE v.wipe_id=? ORDER BY CASE v.vote WHEN 'yes' THEN 0 WHEN 'maybe' THEN 1 ELSE 2 END,CASE WHEN v.vote='yes' THEN COALESCE(v.yes_since,v.joined_at) ELSE v.joined_at END,v.joined_at").all(wipeId);
 }
 function roster(wipeId) {
   const list = rawRows(wipeId);
@@ -152,17 +182,49 @@ function setVote(wipeId, userId, username, vote, country) {
     upsertProfile(userId, username, country || null);
   })();
 }
-function updateGameDetails(wipeId, userId, username, values) {
+function updateGameDetails(wipeId, userId, username, values, source = 'discord') {
   const now = new Date().toISOString();
-  db.prepare(`INSERT INTO game_details(wipe_id,user_id,username,server,settlement,coord_x,coord_y,updated_at)
-    VALUES(?,?,?,?,?,?,?,?)
-    ON CONFLICT(wipe_id,user_id) DO UPDATE SET username=excluded.username,
-    server=COALESCE(excluded.server,game_details.server),
-    settlement=COALESCE(excluded.settlement,game_details.settlement),
-    coord_x=COALESCE(excluded.coord_x,game_details.coord_x),
-    coord_y=COALESCE(excluded.coord_y,game_details.coord_y),updated_at=excluded.updated_at`)
-    .run(wipeId, userId, username, values.server || null, values.settlement || null,
-      values.x || null, values.y || null, now);
+  const previous = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipeId, userId);
+  let district = previous?.district || null;
+  let number = previous?.settlement_no || null;
+  let tier = previous?.tier || null;
+  if (values.settlement !== undefined && values.settlement !== null && String(values.settlement).trim()) {
+    const parsed = normalizeSettlement(values.settlement);
+    district = parsed.district; number = parsed.number; tier = parsed.tier;
+  }
+  if (values.district !== undefined || values.settlementNo !== undefined) {
+    const candidateDistrict = values.district !== undefined ? values.district : district;
+    const candidateNumber = values.settlementNo !== undefined ? Number(values.settlementNo) : number;
+    const def = districts.find(x => x.name === candidateDistrict);
+    if (!def) throw new Error('Distrito inválido.');
+    if (!Number.isInteger(candidateNumber) || candidateNumber < 1 || candidateNumber > 51) {
+      throw new Error('O número do settlement tem de estar entre 1 e 51.');
+    }
+    district = def.name; number = candidateNumber; tier = def.tier;
+  }
+  const settlement = district && number ? district + ' ' + number : (previous?.settlement || null);
+  const locationChanged = district && number &&
+    (!previous || previous.district !== district || Number(previous.settlement_no) !== number);
+  const tx = db.transaction(() => {
+    if (locationChanged) {
+      db.prepare(`INSERT INTO settlement_history(
+        wipe_id,user_id,username,from_district,from_number,from_tier,to_district,to_number,to_tier,changed_at,source
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(
+        wipeId, userId, username, previous?.district || null, previous?.settlement_no || null,
+        previous?.tier || null, district, number, tier, now, source
+      );
+    }
+    db.prepare(`INSERT INTO game_details(wipe_id,user_id,username,server,settlement,district,settlement_no,tier,coord_x,coord_y,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(wipe_id,user_id) DO UPDATE SET username=excluded.username,
+      server=COALESCE(excluded.server,game_details.server),settlement=COALESCE(excluded.settlement,game_details.settlement),
+      district=COALESCE(excluded.district,game_details.district),settlement_no=COALESCE(excluded.settlement_no,game_details.settlement_no),
+      tier=COALESCE(excluded.tier,game_details.tier),coord_x=COALESCE(excluded.coord_x,game_details.coord_x),
+      coord_y=COALESCE(excluded.coord_y,game_details.coord_y),updated_at=excluded.updated_at`)
+      .run(wipeId, userId, username, values.server || null, settlement,
+        district, number, tier, values.x || null, values.y || null, now);
+  });
+  tx();
   upsertProfile(userId, username, null);
 }
 function updateCountry(wipeId, userId, username, country) {
