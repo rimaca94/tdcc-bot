@@ -1822,7 +1822,7 @@ client.on(Events.InteractionCreate, async i => {
         await member.roles.add(pendingRole, 'Restrict applicant to TDCC application area until approval');
       }
       const value = id => i.fields.getTextInputValue(id).trim();
-      const robRunId = value('rob_run_id').replace(/[\\r\\n]+/g, '').trim();
+      const robRunId = value('rob_run_id').replace(/[\r\n]+/g, '').trim();
       const selectedCountry = i.fields.getStringSelectValues('country')[0];
       const otherCountryName = value('other_country').replace(/[\\r\\n]+/g, ' ').trim().slice(0, 80);
       const aboutYou = value('about_you');
