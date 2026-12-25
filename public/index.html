@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101820">
+<title>TDCC · Gestão de Wipes</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1117;--panel:#121c25;--line:#263846;--text:#e8f0f3;--muted:#91a5b1;--teal:#16a6b8;--green:#32c48d;--amber:#e3ad52;--red:#e46d73}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 5% 0%,#17303b 0,transparent 34%),var(--bg);color:var(--text);font:14px/1.5 Inter,system-ui,Segoe UI,sans-serif}button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:10px;padding:10px 14px;background:var(--teal);color:#061316;font-weight:700}button.secondary{background:#263a47;color:var(--text);border:1px solid #3b5361}button.danger{background:#542f35;color:#ffd9dc;border:1px solid #82464e}button:disabled{opacity:.5;cursor:wait}.hidden{display:none!important}.wrap{max-width:1450px;margin:auto;padding:28px}.top{display:flex;justify-content:space-between;align-items:center;gap:15px;margin-bottom:24px}.brand{display:flex;gap:13px;align-items:center}.logo{width:48px;height:48px;border-radius:14px;background:linear-gradient(145deg,#16a6b8,#245261);display:grid;place-items:center;font-size:25px}.eyebrow{font-size:11px;color:var(--teal);font-weight:800;letter-spacing:2px}.title{font-size:23px;font-weight:850;letter-spacing:-.7px}.muted{color:var(--muted)}.layout{display:grid;grid-template-columns:1.2fr .8fr;gap:18px}.card{background:linear-gradient(180deg,var(--panel),#101820);border:1px solid var(--line);border-radius:17px;padding:19px;box-shadow:0 12px 30px #0002}.card h2{margin:0 0 15px;font-size:16px}.wipe-head{display:flex;justify-content:space-between;gap:15px;align-items:flex-start}.wipe-name{font-size:21px;font-weight:800}.pill{display:inline-flex;border-radius:99px;background:#183c3d;color:#81e4c3;padding:5px 10px;font-size:11px;font-weight:800}.pill.closed{background:#3a3330;color:#e3bd93}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:17px 0}.metric{padding:14px;border:1px solid var(--line);background:#101a22;border-radius:13px}.metric b{display:block;font-size:25px;line-height:1.2}.metric span{font-size:11px;color:var(--muted)}.bar{height:8px;background:#263743;border-radius:9px;overflow:hidden;margin:12px 0}.bar>i{display:block;height:100%;background:linear-gradient(90deg,#16a6b8,#32c48d);border-radius:9px}.form-grid{display:grid;grid-template-columns:1.4fr 1fr 100px auto;gap:8px;align-items:end}.field label{display:block;font-size:11px;color:var(--muted);margin:0 0 5px}.field input,.field select,.filter{width:100%;background:#0d151c;border:1px solid #334956;border-radius:9px;color:var(--text);padding:10px;min-width:0}.toolbar{display:flex;gap:10px;align-items:center;justify-content:space-between;margin:17px 0 10px;flex-wrap:wrap}.filter{max-width:300px}.table-wrap{overflow:auto;border:1px solid var(--line);border-radius:12px}table{width:100%;border-collapse:collapse;min-width:1120px}th{text-align:left;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:1px;background:#101a22;padding:12px}td{padding:10px 12px;border-top:1px solid #22323d;vertical-align:middle}td input,td select{width:100%;min-width:80px;background:#0d151c;border:1px solid #304652;border-radius:7px;padding:7px;color:var(--text)}td.name{font-weight:700;min-width:140px}td.small{min-width:95px}.state{display:inline-block;border-radius:7px;padding:4px 7px;font-size:10px;font-weight:800}.confirmed{background:#174536;color:#8ce5bd}.waiting{background:#493c1e;color:#f2d18a}.maybe{background:#263a4b;color:#a8d2ea}.no{background:#482a31;color:#f1a0a5}.bottom-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:18px}.settlements{display:flex;gap:8px;flex-wrap:wrap}.tag{background:#1b303a;border:1px solid #304b57;border-radius:99px;padding:7px 10px;font-size:12px}.history{display:grid;gap:8px}.history-row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}.login{max-width:400px;margin:12vh auto}.login h1{font-size:23px}.login input{width:100%;padding:12px;margin:8px 0 14px;background:#0b141b;color:var(--text);border:1px solid #354c58;border-radius:10px}.notice{margin:12px 0;color:var(--amber);min-height:20px}.footer{margin:25px 0 0;color:#647987;font-size:11px;text-align:center}.actions{display:flex;gap:7px;flex-wrap:wrap}@media(max-width:980px){.layout{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr 1fr}.metrics{grid-template-columns:repeat(2,1fr)}}@media(max-width:600px){.wrap{padding:15px}.title{font-size:19px}.bottom-grid{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div id="login" class="wrap login"><div class="card">
+<div class="brand"><div class="logo">🐢</div><div><div class="eyebrow">TURMA DO CASCO</div><div class="title">Painel de gestão</div></div></div>
+<h1>Acesso reservado à staff</h1><p class="muted">Introduz a palavra-passe de administração do TDCC.</p>
+<form id="loginForm"><input id="password" type="password" autocomplete="current-password" placeholder="Palavra-passe" required><button type="submit" style="width:100%">Entrar no dashboard</button></form>
+<div id="loginNotice" class="notice"></div></div></div>
+<main id="app" class="wrap hidden">
+<header class="top"><div class="brand"><div class="logo">🐢</div><div><div class="eyebrow">TURMA DO CASCO</div><div class="title">Centro de operações</div><div class="muted">Wipes · jogadores · settlements · cargos</div></div></div><button id="logout" class="secondary">Terminar sessão</button></header>
+<section class="layout">
+<div class="card"><div class="wipe-head"><div><div class="eyebrow">WIPE ATUAL</div><div id="wipeTitle" class="wipe-name">Sem wipe criado</div><div id="wipeDates" class="muted"></div></div><span id="wipeStatus" class="pill">Sem atividade</span></div>
+<div class="metrics"><div class="metric"><b id="mConfirmed">0</b><span>Confirmados / 50</span></div><div class="metric"><b id="mWaiting">0</b><span>Lista de espera</span></div><div class="metric"><b id="mMaybe">0</b><span>Talvez</span></div><div class="metric"><b id="mNo">0</b><span>Não</span></div></div>
+<div class="bar"><i id="capacityBar" style="width:0%"></i></div><div class="muted" id="capacityText">A lotação máxima é sempre 50 jogadores.</div></div>
+<div class="card"><h2>Criar próximo wipe</h2>
+<form id="createWipe" class="form-grid">
+<div class="field"><label>Nome do wipe</label><input id="newTitle" required maxlength="100" placeholder="Ex.: Wipe Janeiro 2027"></div>
+<div class="field"><label>Início</label><input id="newStart" type="datetime-local"></div>
+<div class="field"><label>Duração</label><select id="newDays"><option value="7">7 dias</option><option value="3">3 dias</option><option value="5">5 dias</option><option value="10">10 dias</option><option value="14">14 dias</option><option value="21">21 dias</option><option value="30">30 dias</option></select></div>
+<button type="submit">Criar wipe</button></form>
+<div class="notice" id="createNotice"></div>
+<div class="muted">Só existe um wipe aberto de cada vez. Criar outro fecha o anterior. Para publicar o painel de inscrição no Discord usa <b>/tdcc-painel</b>.</div>
+<div class="actions" style="margin-top:16px"><button id="closeWipe" class="danger">Fechar inscrições</button><button id="reopenWipe" class="secondary">Reabrir inscrições</button><button id="refresh" class="secondary">Atualizar</button></div></div>
+</section>
+<section class="card" style="margin-top:18px"><h2>Participantes e lista de espera</h2>
+<div class="toolbar"><div class="muted" id="participantCount">A carregar jogadores…</div><input id="search" class="filter" placeholder="Pesquisar jogador, país ou settlement"><select id="filterState" class="filter"><option value="all">Todos os estados</option><option value="confirmed">Confirmados</option><option value="waiting">Lista de espera</option><option value="maybe">Talvez</option><option value="no">Não</option></select></div>
+<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Inscrição</th><th>País</th><th>Servidor</th><th>Settlement</th><th>Coord. X</th><th>Coord. Y</th><th>Cargo</th><th></th></tr></thead><tbody id="players"><tr><td colspan="9" class="muted">A carregar…</td></tr></tbody></table></div>
+<div class="muted" style="margin-top:10px">Quando alguém muda de Sim para Talvez/Não, a primeira pessoa em espera passa automaticamente para confirmada. A capacidade nunca ultrapassa 50.</div></section>
+<section class="bottom-grid"><div class="card"><h2>Settlements registados</h2><div class="muted" style="margin-bottom:12px">Resumo dinâmico dos settlements indicados pelos jogadores neste wipe.</div><div id="settlements" class="settlements">Ainda sem settlements registados.</div></div>
+<div class="card"><h2>Histórico de wipes</h2><div id="history" class="history"></div></div></section>
+<div class="footer">TDCC · Turma do Casco · Dados sincronizados com o bot Discord</div>
+</main>
+<script>
+var state=null;
+var $=function(id){return document.getElementById(id)};
+var esc=function(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})};
+async function api(path,options){
+  var r=await fetch(path,Object.assign({credentials:"same-origin",headers:{"content-type":"application/json"}},options||{}));
+  if(r.status===401){showLogin();throw new Error("Sessão terminada.");}
+  var d=await r.json().catch(function(){return {error:"Resposta inválida."}});
+  if(!r.ok)throw new Error(d.error||"Erro no pedido.");
+  return d;
+}
+function showLogin(){$("login").classList.remove("hidden");$("app").classList.add("hidden")}
+function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden")}
+function date(v){if(!v)return "—";return new Date(v).toLocaleString("pt-PT",{dateStyle:"medium",timeStyle:"short"})}
+function stateLabel(p){
+  if(p.state==="confirmed")return "<span class=\"state confirmed\">CONFIRMADO #"+p.seatPosition+"</span>";
+  if(p.state==="waiting")return "<span class=\"state waiting\">ESPERA #"+p.waitPosition+"</span>";
+  if(p.vote==="maybe")return "<span class=\"state maybe\">TALVEZ</span>";
+  return "<span class=\"state no\">NÃO</span>";
+}
+function render(){
+  if(!state)return;
+  var w=state.wipe,s=state.stats;
+  if(!w){$("wipeTitle").textContent="Sem wipe criado";$("wipeDates").textContent="Cria o primeiro wipe para começar.";return;}
+  $("wipeTitle").textContent=w.title;
+  $("wipeDates").textContent=date(w.starts_at)+" → "+date(w.ends_at);
+  $("wipeStatus").textContent=w.status==="open"?"● Inscrições abertas":"● Inscrições fechadas";
+  $("wipeStatus").className="pill"+(w.status==="open"?"":" closed");
+  $("mConfirmed").textContent=s.confirmed;$("mWaiting").textContent=s.waiting;$("mMaybe").textContent=s.maybe;$("mNo").textContent=s.no;
+  $("capacityBar").style.width=Math.min(100,s.confirmed/50*100)+"%";
+  $("capacityText").textContent=s.confirmed+" de 50 vagas preenchidas · "+s.waiting+" em lista de espera · "+s.total+" respostas no total.";
+  $("participantCount").textContent=state.participants.length+" participantes registados";
+  var q=$("search").value.toLowerCase(),f=$("filterState").value;
+  var items=state.participants.filter(function(p){
+    var searchable=(p.username+" "+p.country+" "+p.server+" "+p.settlement).toLowerCase();
+    return (!q||searchable.indexOf(q)>=0)&&(f==="all"||p.state===f||p.vote===f);
+  });
+  $("players").innerHTML=items.map(function(p){
+    var countryOpts="<option value=\"\">—</option>"+state.countries.map(function(x){return "<option "+(p.country===x?"selected":"")+" value=\""+esc(x)+"\">"+esc(x)+"</option>"}).join("");
+    var rankOpts="<option value=\"\">Sem cargo</option>"+state.ranks.map(function(x){return "<option "+(p.rank===x?"selected":"")+" value=\""+esc(x)+"\">"+esc(x)+"</option>"}).join("");
+    var voteOpts=["yes","maybe","no"].map(function(x){var label=x==="yes"?"Sim":x==="maybe"?"Talvez":"Não";return "<option "+(p.vote===x?"selected":"")+" value=\""+x+"\">"+label+"</option>"}).join("");
+    return "<tr data-user=\""+esc(p.userId)+"\"><td class=\"name\">"+esc(p.username)+"</td><td>"+stateLabel(p)+"<div style=\"margin-top:5px\"><select data-field=\"vote\">"+voteOpts+"</select></div></td><td><select data-field=\"country\">"+countryOpts+"</select></td><td><input data-field=\"server\" value=\""+esc(p.server)+"\" placeholder=\"Servidor\"></td><td><input data-field=\"settlement\" value=\""+esc(p.settlement)+"\" placeholder=\"Settlement\"></td><td class=\"small\"><input data-field=\"coordX\" value=\""+esc(p.coordX)+"\"></td><td class=\"small\"><input data-field=\"coordY\" value=\""+esc(p.coordY)+"\"></td><td><select data-field=\"rank\">"+rankOpts+"</select></td><td><button class=\"secondary save\" type=\"button\">Guardar</button></td></tr>";
+  }).join("")||"<tr><td colspan=\"9\" class=\"muted\">Nenhum participante corresponde aos filtros.</td></tr>";
+  var tags=Object.keys(state.settlementCounts||{});
+  $("settlements").innerHTML=tags.length?tags.map(function(x){return "<span class=\"tag\">📍 "+esc(x)+" · "+state.settlementCounts[x]+"</span>"}).join(""):"Ainda sem settlements registados.";
+  $("history").innerHTML=state.history.map(function(x){return "<div class=\"history-row\"><div><b>"+esc(x.title)+"</b><div class=\"muted\">"+date(x.starts_at)+"</div></div><span class=\"muted\">"+(x.status==="open"?"Aberto":"Fechado")+"</span></div>"}).join("")||"<div class=\"muted\">Sem histórico.</div>";
+  $("closeWipe").disabled=w.status!=="open";$("reopenWipe").disabled=w.status==="open";
+}
+async function load(){state=await api("/api/state");showApp();render()}
+$("loginForm").addEventListener("submit",async function(e){
+  e.preventDefault();$("loginNotice").textContent="";
+  try{await api("/api/login",{method:"POST",body:JSON.stringify({password:$("password").value})});$("password").value="";await load();}
+  catch(err){$("loginNotice").textContent=err.message;}
+});
+$("logout").addEventListener("click",async function(){await api("/api/logout",{method:"POST"});showLogin()});
+$("createWipe").addEventListener("submit",async function(e){
+  e.preventDefault();$("createNotice").textContent="";
+  try{await api("/api/wipes",{method:"POST",body:JSON.stringify({title:$("newTitle").value,start:$("newStart").value,days:Number($("newDays").value)})});$("newTitle").value="";$("createNotice").textContent="Wipe criado. Publica o painel com /tdcc-painel no Discord.";await load();}
+  catch(err){$("createNotice").textContent=err.message;}
+});
+$("closeWipe").addEventListener("click",async function(){if(!state||!state.wipe)return;try{await api("/api/wipes/"+state.wipe.id+"/close",{method:"POST"});await load();}catch(e){alert(e.message)}});
+$("reopenWipe").addEventListener("click",async function(){if(!state||!state.wipe)return;try{await api("/api/wipes/"+state.wipe.id+"/reopen",{method:"POST"});await load();}catch(e){alert(e.message)}});
+$("refresh").addEventListener("click",function(){load().catch(function(e){console.error(e)})});
+$("search").addEventListener("input",render);$("filterState").addEventListener("change",render);
+$("players").addEventListener("click",async function(e){
+  var b=e.target.closest("button.save");if(!b)return;
+  var tr=b.closest("tr"),userId=tr.getAttribute("data-user"),body={userId:userId};
+  tr.querySelectorAll("[data-field]").forEach(function(el){body[el.getAttribute("data-field")]=el.value});
+  b.disabled=true;
+  try{await api("/api/members",{method:"POST",body:JSON.stringify(body)});await load();}
+  catch(err){alert(err.message);b.disabled=false;}
+});
+api("/api/state").then(function(d){state=d;showApp();render()}).catch(function(){showLogin()});
+window.setInterval(function(){if(!$("app").classList.contains("hidden"))load().catch(function(){})},20000);
+</script>
+</body></html>
