@@ -3,171 +3,651 @@ import Database from 'better-sqlite3';
 import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder,
   Events, GatewayIntentBits, REST, Routes, StringSelectMenuBuilder,
-  PermissionFlagsBits
+  ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits
 } from 'discord.js';
 import fs from 'node:fs';
+import http from 'node:http';
+import crypto from 'node:crypto';
 
 const { DISCORD_TOKEN, DISCORD_CLIENT_ID, DISCORD_GUILD_ID } = process.env;
-if (!DISCORD_TOKEN || !DISCORD_CLIENT_ID || !DISCORD_GUILD_ID) {
-  throw new Error('Missing DISCORD_TOKEN, DISCORD_CLIENT_ID or DISCORD_GUILD_ID');
-}
+if (!DISCORD_TOKEN || !DISCORD_CLIENT_ID || !DISCORD_GUILD_ID) throw new Error('Missing DISCORD_TOKEN, DISCORD_CLIENT_ID or DISCORD_GUILD_ID');
+const PORT = Number(process.env.PORT || 3000);
+const DASHBOARD_PASSWORD = process.env.DASHBOARD_PASSWORD || '';
+const DASHBOARD_URL = process.env.DASHBOARD_URL || '';
 const LEADER_ROLE = process.env.LEADER_ROLE_NAME || 'Líder';
 const OFFICER_ROLE = process.env.OFFICER_ROLE_NAME || 'Officer';
+const CAPACITY = 50;
+const DEFAULT_DURATION_DAYS = 7;
+
+const countries = ['Portugal', 'Polónia', 'Suíça', 'Suécia', 'Espanha'];
+const ranks = ['👑 Líder', '🛡️ Officer', '🏆 TDCC origin', '⚔️ Fighter', '🐣 Recruta'];
+const rankAliases = {
+  '👑 Líder': ['👑 Líder', 'Líder'],
+  '🛡️ Officer': ['🛡️ Officer', 'Officer'],
+  '🏆 TDCC origin': ['TDCC origin'],
+  '⚔️ Fighter': ['⚔️ Fighter', 'Fighter'],
+  '🐣 Recruta': ['🐣 Recruta', 'Recruta']
+};
+const countryRoleAliases = {
+  Portugal: ['Portugal PT', '🇵🇹 Portugal', 'Portugal'],
+  Polónia: ['🇵🇱 Polónia', 'Polónia'],
+  Suíça: ['🇨🇭 Suíça', 'Suíça'],
+  Suécia: ['🇸🇪 Suécia', 'Suécia'],
+  Espanha: ['España ES', '🇪🇸 Espanha', 'Espanha']
+};
+const rankRoleSpecs = [
+  { name: '👑 Líder', aliases: ['Líder'], color: 0xF1C40F },
+  { name: '🛡️ Officer', aliases: ['Officer'], color: 0xE67E22 },
+  { name: '⚔️ Fighter', aliases: ['Fighter'], color: 0xE74C3C },
+  { name: '🐣 Recruta', aliases: ['Recruta'], color: 0x2ECC71 }
+];
+const countryRoleSpecs = [
+  { name: '🇵🇱 Polónia', aliases: ['Polónia'], color: 0xE74C3C },
+  { name: '🇨🇭 Suíça', aliases: ['Suíça'], color: 0xFFFFFF },
+  { name: '🇸🇪 Suécia', aliases: ['Suécia'], color: 0x3498DB }
+];
+
 fs.mkdirSync('/app/data', { recursive: true });
 const db = new Database('/app/data/tdcc.sqlite');
 db.pragma('journal_mode = WAL');
-db.exec(`
-CREATE TABLE IF NOT EXISTS wipes (
- id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, starts_at TEXT NOT NULL,
- ends_at TEXT NOT NULL, capacity INTEGER NOT NULL DEFAULT 50, status TEXT NOT NULL DEFAULT 'open',
- created_by TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS votes (
- wipe_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL,
- vote TEXT NOT NULL CHECK(vote IN ('yes','maybe','no')), country TEXT, server TEXT,
- joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- PRIMARY KEY(wipe_id,user_id), FOREIGN KEY(wipe_id) REFERENCES wipes(id)
-);
-CREATE TABLE IF NOT EXISTS servers (
- wipe_id INTEGER NOT NULL, user_id TEXT NOT NULL, server TEXT NOT NULL,
- PRIMARY KEY(wipe_id,user_id)
-);
-`);
+db.pragma('foreign_keys = ON');
+db.exec([
+  'CREATE TABLE IF NOT EXISTS wipes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, starts_at TEXT NOT NULL, ends_at TEXT NOT NULL, capacity INTEGER NOT NULL DEFAULT 50, status TEXT NOT NULL DEFAULT "open", created_by TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
+  'CREATE TABLE IF NOT EXISTS votes (wipe_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, vote TEXT NOT NULL CHECK(vote IN ("yes","maybe","no")), country TEXT, server TEXT, joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(wipe_id,user_id), FOREIGN KEY(wipe_id) REFERENCES wipes(id))',
+  'CREATE TABLE IF NOT EXISTS servers (wipe_id INTEGER NOT NULL, user_id TEXT NOT NULL, server TEXT NOT NULL, PRIMARY KEY(wipe_id,user_id))'
+].join('\n'));
+function ensureColumn(table, column, definition) {
+  const columns = db.prepare('PRAGMA table_info(' + table + ')').all();
+  if (!columns.some(x => x.name === column)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + definition);
+}
+ensureColumn('votes', 'settlement', 'TEXT');
+ensureColumn('votes', 'coord_x', 'TEXT');
+ensureColumn('votes', 'coord_y', 'TEXT');
+ensureColumn('votes', 'yes_since', 'TEXT');
+ensureColumn('votes', 'updated_at', 'TEXT');
+db.exec([
+  'CREATE TABLE IF NOT EXISTS profiles (user_id TEXT PRIMARY KEY, username TEXT NOT NULL, country TEXT, rank TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
+  'CREATE TABLE IF NOT EXISTS panel_messages (wipe_id INTEGER PRIMARY KEY, channel_id TEXT NOT NULL, message_id TEXT NOT NULL, FOREIGN KEY(wipe_id) REFERENCES wipes(id))',
+  'INSERT OR IGNORE INTO profiles(user_id,username,country) SELECT v.user_id,v.username,v.country FROM votes v WHERE v.rowid IN (SELECT MAX(rowid) FROM votes GROUP BY user_id)',
+  "UPDATE votes SET yes_since=COALESCE(yes_since,joined_at),updated_at=COALESCE(updated_at,joined_at) WHERE vote='yes'",
+  'UPDATE votes SET updated_at=COALESCE(updated_at,joined_at) WHERE updated_at IS NULL',
+  'UPDATE votes SET server=(SELECT s.server FROM servers s WHERE s.wipe_id=votes.wipe_id AND s.user_id=votes.user_id) WHERE server IS NULL AND EXISTS(SELECT 1 FROM servers s WHERE s.wipe_id=votes.wipe_id AND s.user_id=votes.user_id)'
+].join('\n'));
+
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
-const countries = ['Portugal','Polónia','Suíça','Suécia','Espanha'];
+const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
 const commands = [
- { name:'wipe-start', description:'Criar um novo wipe (apenas Líder)', options:[
-  {name:'titulo',description:'Nome do wipe',type:3,required:true},
-  {name:'inicio',description:'Data/hora ISO (ex.: 2026-12-27T18:00)',type:3,required:true},
-  {name:'fim',description:'Data/hora ISO (ex.: 2027-01-03T18:00)',type:3,required:true}
- ]},
- {name:'wipe-vote',description:'Registar ou alterar disponibilidade',options:[
-  {name:'voto',description:'Disponibilidade',type:3,required:true,choices:[{name:'Sim',value:'yes'},{name:'Talvez',value:'maybe'},{name:'Não',value:'no'}]},
-  {name:'pais',description:'País',type:3,required:true,choices:countries.map(x=>({name:x,value:x}))}
- ]},
- {name:'wipe-server',description:'Indicar o servidor onde vais jogar',options:[{name:'servidor',description:'Nome/número do servidor',type:3,required:true}]},
- {name:'wipe-status',description:'Ver vagas e lista de espera'},
- {name:'wipe-list',description:'Lista de inscritos do wipe atual'},
- {name:'tdcc-painel',description:'Publicar painel de inscrição'},
- {name:'tdcc-help',description:'Ajuda do TDCC Bot'}
+  { name: 'wipe-start', description: 'Criar um wipe de 7 dias por defeito (apenas Líder)', options: [
+    { name: 'titulo', description: 'Nome do wipe', type: 3, required: true },
+    { name: 'inicio', description: 'Data/hora ISO; por defeito começa agora', type: 3, required: false },
+    { name: 'duracao', description: 'Duração em dias (por defeito 7)', type: 4, required: false, min_value: 1, max_value: 30 }
+  ]},
+  { name: 'wipe-vote', description: 'Registar ou alterar disponibilidade', options: [
+    { name: 'voto', description: 'Disponibilidade', type: 3, required: true, choices: [{ name: 'Sim', value: 'yes' }, { name: 'Talvez', value: 'maybe' }, { name: 'Não', value: 'no' }] },
+    { name: 'pais', description: 'País', type: 3, required: false, choices: countries.map(x => ({ name: x, value: x })) }
+  ]},
+  { name: 'wipe-server', description: 'Indicar o servidor onde vais jogar', options: [
+    { name: 'servidor', description: 'Nome/número do servidor', type: 3, required: true }
+  ]},
+  { name: 'wipe-settlement', description: 'Indicar ou atualizar o teu settlement', options: [
+    { name: 'nome', description: 'Nome do settlement', type: 3, required: true },
+    { name: 'x', description: 'Coordenada X (opcional)', type: 10, required: false },
+    { name: 'y', description: 'Coordenada Y (opcional)', type: 10, required: false }
+  ]},
+  { name: 'wipe-status', description: 'Ver vagas, lista de espera e disponibilidade' },
+  { name: 'wipe-list', description: 'Ver confirmados e lista de espera' },
+  { name: 'wipe-close', description: 'Fechar inscrições (Líder/Officer)' },
+  { name: 'wipe-reopen', description: 'Reabrir inscrições (Líder/Officer)' },
+  { name: 'tdcc-painel', description: 'Publicar ou atualizar painel de inscrição' },
+  { name: 'tdcc-dashboard', description: 'Ver o link do dashboard privado' },
+  { name: 'tdcc-help', description: 'Ajuda do TDCC Bot' }
 ];
-const rest = new REST({version:'10'}).setToken(DISCORD_TOKEN);
-await rest.put(Routes.applicationGuildCommands(DISCORD_CLIENT_ID,DISCORD_GUILD_ID),{body:commands});
+
 const latestWipe = () => db.prepare("SELECT * FROM wipes WHERE status='open' ORDER BY id DESC LIMIT 1").get();
-const rows = id => db.prepare("SELECT * FROM votes WHERE wipe_id=? ORDER BY CASE vote WHEN 'yes' THEN 0 WHEN 'maybe' THEN 1 ELSE 2 END, joined_at").all(id);
-const yesCount = id => db.prepare("SELECT COUNT(*) n FROM votes WHERE wipe_id=? AND vote='yes'").get(id).n;
-const isStaff = i => i.member.roles?.cache?.some(r => [LEADER_ROLE,OFFICER_ROLE].includes(r.name));
-const isLeader = i => i.member.roles?.cache?.some(r => r.name===LEADER_ROLE);
-function statusEmbed(wipe) {
- const all=rows(wipe.id), yes=all.filter(x=>x.vote==='yes'), maybe=all.filter(x=>x.vote==='maybe'), no=all.filter(x=>x.vote==='no');
- const waiting=Math.max(0,yes.length-wipe.capacity);
- return new EmbedBuilder().setColor(0x16A6B8).setTitle('🐢 TDCC — '+wipe.title)
-  .setDescription('**Período:** '+wipe.starts_at+' → '+wipe.ends_at+'\n**Vagas confirmadas:** '+Math.min(yes.length,wipe.capacity)+'/'+wipe.capacity+'\n**Lista de espera:** '+waiting+'\n\n**Sim:** '+yes.length+' · **Talvez:** '+maybe.length+' · **Não:** '+no.length)
-  .setFooter({text:'TDCC | Turma do Casco'});
+const latestAnyWipe = () => db.prepare('SELECT * FROM wipes ORDER BY id DESC LIMIT 1').get();
+const getWipe = id => db.prepare('SELECT * FROM wipes WHERE id=?').get(id);
+
+function upsertProfile(userId, username, country) {
+  db.prepare('INSERT INTO profiles(user_id,username,country) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET username=excluded.username,country=COALESCE(excluded.country,profiles.country),updated_at=CURRENT_TIMESTAMP')
+    .run(userId, username, country || null);
 }
-function panelRows() {
- return [
-  new ActionRowBuilder().addComponents(
-   new ButtonBuilder().setCustomId('vote_yes').setLabel('Sim').setStyle(ButtonStyle.Success),
-   new ButtonBuilder().setCustomId('vote_maybe').setLabel('Talvez').setStyle(ButtonStyle.Secondary),
-   new ButtonBuilder().setCustomId('vote_no').setLabel('Não').setStyle(ButtonStyle.Danger)),
-  new ActionRowBuilder().addComponents(
-   new StringSelectMenuBuilder().setCustomId('country').setPlaceholder('Seleciona o teu país').addOptions(countries.map(x=>({label:x,value:x}))))
- ];
+function rawRows(wipeId) {
+  return db.prepare("SELECT v.*,p.rank AS rank FROM votes v LEFT JOIN profiles p ON p.user_id=v.user_id WHERE v.wipe_id=? ORDER BY CASE v.vote WHEN 'yes' THEN 0 WHEN 'maybe' THEN 1 ELSE 2 END,CASE WHEN v.vote='yes' THEN COALESCE(v.yes_since,v.joined_at) ELSE v.joined_at END,v.joined_at").all(wipeId);
 }
-client.on(Events.InteractionCreate, async i => {
- try {
-  if (i.isChatInputCommand()) {
-   const cmd=i.commandName, wipe=latestWipe();
-   if (cmd==='tdcc-help') return i.reply({ephemeral:true,content:'/wipe-start cria wipe (Líder). /tdcc-painel publica inscrição. Usa os botões para votar e o menu para escolher país. /wipe-server define servidor. /wipe-status e /wipe-list mostram inscrições.'});
-   if (cmd==='wipe-start') {
-    if (!isLeader(i)) return i.reply({ephemeral:true,content:'Só o cargo Líder pode criar wipes.'});
-    const title=i.options.getString('titulo'), start=i.options.getString('inicio'), end=i.options.getString('fim');
-    if (!Number.isFinite(Date.parse(start)) || !Number.isFinite(Date.parse(end)) || Date.parse(end)<=Date.parse(start)) return i.reply({ephemeral:true,content:'Datas inválidas. Usa formato ISO e garante que o fim é posterior ao início.'});
+function roster(wipeId) {
+  const list = rawRows(wipeId);
+  const yes = list.filter(x => x.vote === 'yes');
+  const confirmedIds = new Set(yes.slice(0, CAPACITY).map(x => x.user_id));
+  let seat = 0, queue = 0;
+  return list.map(x => {
+    let state = x.vote, position = null;
+    if (x.vote === 'yes' && confirmedIds.has(x.user_id)) { seat += 1; position = seat; state = 'confirmed'; }
+    else if (x.vote === 'yes') { queue += 1; position = queue; state = 'waiting'; }
+    return { ...x, state, seatPosition: state === 'confirmed' ? position : null, waitPosition: state === 'waiting' ? position : null };
+  });
+}
+function statsFor(wipeId) {
+  const list = roster(wipeId);
+  return {
+    confirmed: list.filter(x => x.state === 'confirmed').length,
+    waiting: list.filter(x => x.state === 'waiting').length,
+    maybe: list.filter(x => x.vote === 'maybe').length,
+    no: list.filter(x => x.vote === 'no').length,
+    yesTotal: list.filter(x => x.vote === 'yes').length,
+    total: list.length
+  };
+}
+function setVote(wipeId, userId, username, vote, country) {
+  if (!['yes', 'maybe', 'no'].includes(vote)) throw new Error('Voto inválido.');
+  db.transaction(() => {
+    const previous = db.prepare('SELECT * FROM votes WHERE wipe_id=? AND user_id=?').get(wipeId, userId);
+    const yesSince = vote === 'yes'
+      ? (previous && previous.vote === 'yes' ? (previous.yes_since || previous.joined_at) : new Date().toISOString())
+      : null;
+    db.prepare('INSERT INTO votes(wipe_id,user_id,username,vote,country,yes_since,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(wipe_id,user_id) DO UPDATE SET username=excluded.username,vote=excluded.vote,country=COALESCE(excluded.country,votes.country),yes_since=excluded.yes_since,updated_at=excluded.updated_at')
+      .run(wipeId, userId, username, vote, country || null, yesSince, new Date().toISOString());
+    upsertProfile(userId, username, country || null);
+  })();
+}
+function updateGameDetails(wipeId, userId, username, values) {
+  if (!db.prepare('SELECT 1 FROM votes WHERE wipe_id=? AND user_id=?').get(wipeId, userId)) {
+    throw new Error('Regista primeiro a tua disponibilidade com Sim, Talvez ou Não.');
+  }
+  db.prepare('UPDATE votes SET server=COALESCE(?,server),settlement=COALESCE(?,settlement),coord_x=COALESCE(?,coord_x),coord_y=COALESCE(?,coord_y),updated_at=? WHERE wipe_id=? AND user_id=?')
+    .run(values.server || null, values.settlement || null, values.x || null, values.y || null, new Date().toISOString(), wipeId, userId);
+  db.prepare('UPDATE profiles SET username=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?').run(username, userId);
+}
+function updateCountry(wipeId, userId, username, country) {
+  if (country && !countries.includes(country)) throw new Error('País inválido.');
+  if (!db.prepare('SELECT 1 FROM votes WHERE wipe_id=? AND user_id=?').get(wipeId, userId)) throw new Error('Regista primeiro a tua disponibilidade.');
+  db.prepare('UPDATE votes SET country=?,updated_at=? WHERE wipe_id=? AND user_id=?').run(country || null, new Date().toISOString(), wipeId, userId);
+  if (country) upsertProfile(userId, username, country);
+  else db.prepare('UPDATE profiles SET country=NULL,updated_at=CURRENT_TIMESTAMP WHERE user_id=?').run(userId);
+}
+function createWipe(title, startInput, durationDays, creatorId) {
+  const start = startInput ? new Date(startInput) : new Date();
+  const days = Number(durationDays || DEFAULT_DURATION_DAYS);
+  if (!title || !Number.isFinite(start.getTime()) || !Number.isInteger(days) || days < 1 || days > 30) {
+    throw new Error('Título, data de início ou duração inválida. A duração deve ser entre 1 e 30 dias.');
+  }
+  const end = new Date(start.getTime() + days * 86400000);
+  return db.transaction(() => {
     db.prepare("UPDATE wipes SET status='closed' WHERE status='open'").run();
-    const res=db.prepare('INSERT INTO wipes(title,starts_at,ends_at,created_by) VALUES(?,?,?,?)').run(title,start,end,i.user.id);
-    return i.reply({content:'Novo wipe criado: **'+title+'** (ID '+res.lastInsertRowid+'). Usa /tdcc-painel para abrir inscrições.'});
-   }
-   if (!wipe && cmd!=='tdcc-painel') return i.reply({ephemeral:true,content:'Não existe um wipe aberto neste momento.'});
-   if (cmd==='wipe-vote') {
-    const vote=i.options.getString('voto'), country=i.options.getString('pais');
-    db.prepare(`INSERT INTO votes(wipe_id,user_id,username,vote,country) VALUES(?,?,?,?,?)
-      ON CONFLICT(wipe_id,user_id) DO UPDATE SET username=excluded.username,vote=excluded.vote,country=excluded.country`).run(wipe.id,i.user.id,i.user.username,vote,country);
-    return i.reply({ephemeral:true,content:vote==='yes' && yesCount(wipe.id)>50?'Inscrição registada. Neste momento estás na lista de espera.':'Voto registado.'});
-   }
-   if (cmd==='wipe-server') {
-    db.prepare('INSERT INTO servers(wipe_id,user_id,server) VALUES(?,?,?) ON CONFLICT(wipe_id,user_id) DO UPDATE SET server=excluded.server').run(wipe.id,i.user.id,i.options.getString('servidor'));
-    return i.reply({ephemeral:true,content:'Servidor registado.'});
-   }
-   if (cmd==='wipe-status') return i.reply({embeds:[statusEmbed(wipe)]});
-   if (cmd==='wipe-list') {
-    const list=rows(wipe.id), yes=list.filter(x=>x.vote==='yes'), maybe=list.filter(x=>x.vote==='maybe');
-    const fmt=(a,offset=0)=>a.map((x,n)=>(offset+n+1)+'. '+x.username+(x.country?' ('+x.country+')':'')+(x.server?' — '+x.server:'')).join('\n')||'—';
-    return i.reply({ephemeral:true,content:'**Confirmados (50 vagas; restantes em espera)**\n'+fmt(yes)+'\n\n**Talvez**\n'+fmt(maybe)});
-   }
-   if (cmd==='tdcc-painel') {
-    if (!isStaff(i)) return i.reply({ephemeral:true,content:'Apenas Líder/Officer podem publicar o painel.'});
-    return i.reply({embeds:[statusEmbed(wipe)],components:panelRows()});
-   }
-  }
-  if (i.isButton()) {
-   const wipe=latestWipe(); if (!wipe) return i.reply({ephemeral:true,content:'Não há wipe aberto.'});
-   if (!['vote_yes','vote_maybe','vote_no'].includes(i.customId)) return;
-   const vote=i.customId.replace('vote_','');
-   db.prepare(`INSERT INTO votes(wipe_id,user_id,username,vote) VALUES(?,?,?,?)
-     ON CONFLICT(wipe_id,user_id) DO UPDATE SET username=excluded.username,vote=excluded.vote`).run(wipe.id,i.user.id,i.user.username,vote);
-   const count=yesCount(wipe.id);
-   return i.reply({ephemeral:true,content:vote==='yes'?(count<=50?'Inscrição confirmada.':'Capacidade atingida — ficaste na lista de espera.'):'Disponibilidade atualizada.'});
-  }
-  if (i.isStringSelectMenu() && i.customId==='country') {
-   const wipe=latestWipe(); if (!wipe) return i.reply({ephemeral:true,content:'Não há wipe aberto.'});
-   const old=db.prepare('SELECT * FROM votes WHERE wipe_id=? AND user_id=?').get(wipe.id,i.user.id);
-   if (!old) return i.reply({ephemeral:true,content:'Vota primeiro num dos botões do painel.'});
-   db.prepare('UPDATE votes SET country=? WHERE wipe_id=? AND user_id=?').run(i.values[0],wipe.id,i.user.id);
-   return i.reply({ephemeral:true,content:'País atualizado: '+i.values[0]});
-  }
- } catch(e) { console.error(e); if (i.isRepliable()&&!i.replied&&!i.deferred) await i.reply({ephemeral:true,content:'Ocorreu um erro. Contacta um Officer.'}).catch(()=>{}); }
-});
-client.once(Events.ClientReady, async c => {
- console.log('TDCC Bot online como '+c.user.tag);
- try {
-  const guild = await c.guilds.fetch(DISCORD_GUILD_ID);
-  const roleSpecs = [
-   {name:'Líder', color:0xF1C40F, hoist:true},
-   {name:'Officer', color:0xE67E22, hoist:true},
-   {name:'OG', color:0x9B59B6, hoist:true},
-   {name:'Fighter', color:0xE74C3C, hoist:true},
-   {name:'Recruta', color:0x2ECC71, hoist:true},
-   {name:'🇵🇹 Portugal', color:0x2ECC71, hoist:false},
-   {name:'🇵🇱 Polónia', color:0xE74C3C, hoist:false},
-   {name:'🇨🇭 Suíça', color:0xFFFFFF, hoist:false},
-   {name:'🇸🇪 Suécia', color:0x3498DB, hoist:false},
-   {name:'🇪🇸 Espanha', color:0xF1C40F, hoist:false}
+    const result = db.prepare("INSERT INTO wipes(title,starts_at,ends_at,capacity,status,created_by) VALUES(?,?,?,?, 'open', ?)")
+      .run(title.trim().slice(0, 100), start.toISOString(), end.toISOString(), CAPACITY, creatorId);
+    return Number(result.lastInsertRowid);
+  })();
+}
+function formatDate(value) {
+  try { return new Date(value).toLocaleString('pt-PT', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Lisbon' }); }
+  catch { return value; }
+}
+function statusEmbed(wipe) {
+  const entries = roster(wipe.id), stats = statsFor(wipe.id);
+  const line = list => list.length ? list.map((x, i) => (i + 1) + '. ' + x.username + (x.country ? ' · ' + x.country : '')).join('\n') : '—';
+  return new EmbedBuilder().setColor(wipe.status === 'open' ? 0x16A6B8 : 0x7F8C8D)
+    .setTitle('🐢 TDCC — ' + wipe.title)
+    .setDescription('**Período:** ' + formatDate(wipe.starts_at) + ' → ' + formatDate(wipe.ends_at) +
+      '\n**Estado:** ' + (wipe.status === 'open' ? '🟢 Inscrições abertas' : '🔒 Inscrições fechadas') +
+      '\n**Vagas confirmadas:** ' + stats.confirmed + '/' + CAPACITY +
+      '\n**Lista de espera:** ' + stats.waiting +
+      '\n**Talvez:** ' + stats.maybe + ' · **Não:** ' + stats.no)
+    .addFields(
+      { name: '✅ Confirmados', value: line(entries.filter(x => x.state === 'confirmed').slice(0, 8)), inline: true },
+      { name: '⏳ Lista de espera', value: line(entries.filter(x => x.state === 'waiting').slice(0, 5)), inline: true },
+      { name: '🤔 Talvez', value: line(entries.filter(x => x.vote === 'maybe').slice(0, 5)), inline: true }
+    )
+    .setFooter({ text: 'TDCC | Turma do Casco · Promoção automática da lista de espera' });
+}
+function panelComponents() {
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('tdcc_vote_yes').setLabel('Sim').setEmoji('✅').setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId('tdcc_vote_maybe').setLabel('Talvez').setEmoji('🤔').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId('tdcc_vote_no').setLabel('Não').setEmoji('❌').setStyle(ButtonStyle.Danger)
+    ),
+    new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder().setCustomId('tdcc_country').setPlaceholder('Seleciona o teu país')
+        .addOptions(countries.map(x => ({ label: x, value: x })))
+    ),
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('tdcc_details').setLabel('Servidor e settlement').setEmoji('📍').setStyle(ButtonStyle.Primary)
+    )
   ];
+}
+async function refreshPanel(wipeId) {
+  const panel = db.prepare('SELECT * FROM panel_messages WHERE wipe_id=?').get(wipeId);
+  const wipe = getWipe(wipeId);
+  if (!panel || !wipe) return;
+  try {
+    const channel = await client.channels.fetch(panel.channel_id);
+    if (!channel || !channel.isTextBased()) return;
+    const message = await channel.messages.fetch(panel.message_id);
+    await message.edit({ embeds: [statusEmbed(wipe)], components: panelComponents() });
+  } catch (error) {
+    console.warn('Painel do wipe ' + wipeId + ' não atualizado: ' + error.message);
+  }
+}
+async function refreshAllPanels() {
+  for (const w of db.prepare("SELECT id FROM wipes WHERE status='open'").all()) await refreshPanel(w.id);
+}
+async function hasAnyRole(i, allowed) {
+  if (!i.guild) return false;
+  try {
+    const member = await i.guild.members.fetch(i.user.id);
+    return member.roles.cache.some(role => allowed.includes(role.name));
+  } catch { return false; }
+}
+const leaderNames = Array.from(new Set([LEADER_ROLE, 'Líder', '👑 Líder']));
+const officerNames = Array.from(new Set([OFFICER_ROLE, 'Officer', '🛡️ Officer']));
+const staffNames = [...leaderNames, ...officerNames];
+
+async function findRoleByNames(guild, aliases) {
+  await guild.roles.fetch();
+  return guild.roles.cache.find(role => aliases.includes(role.name)) || null;
+}
+async function setCountryDiscordRole(userId, country) {
+  const guild = await client.guilds.fetch(DISCORD_GUILD_ID);
+  const member = await guild.members.fetch(userId);
+  const roleObjects = [];
+  for (const name of countries) {
+    const role = await findRoleByNames(guild, countryRoleAliases[name]);
+    if (role) roleObjects.push(role);
+  }
+  const target = country ? await findRoleByNames(guild, countryRoleAliases[country]) : null;
+  const remove = roleObjects.filter(role => member.roles.cache.has(role.id) && (!target || target.id !== role.id));
+  if (remove.length) await member.roles.remove(remove, 'Atualização da tag de país TDCC');
+  if (target && !member.roles.cache.has(target.id)) await member.roles.add(target, 'Atualização da tag de país TDCC');
+}
+async function setRankDiscordRole(userId, rank) {
+  if (rank && !ranks.includes(rank)) throw new Error('Cargo hierárquico inválido.');
+  const guild = await client.guilds.fetch(DISCORD_GUILD_ID);
+  const member = await guild.members.fetch(userId);
+  const roleObjects = [];
+  for (const name of ranks) {
+    const role = await findRoleByNames(guild, rankAliases[name]);
+    if (role) roleObjects.push(role);
+  }
+  const target = rank ? await findRoleByNames(guild, rankAliases[rank]) : null;
+  if (rank && !target) throw new Error('O cargo ' + rank + ' não foi encontrado no Discord.');
+  const remove = roleObjects.filter(role => member.roles.cache.has(role.id) && (!target || role.id !== target.id));
+  if (remove.length) await member.roles.remove(remove, 'Atualização do cargo hierárquico TDCC');
+  if (target && !member.roles.cache.has(target.id)) await member.roles.add(target, 'Atualização do cargo hierárquico TDCC');
+  db.prepare('UPDATE profiles SET rank=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?').run(rank || null, userId);
+}
+async function ensureGuildRoles() {
+  const guild = await client.guilds.fetch(DISCORD_GUILD_ID);
+  await guild.roles.fetch();
   if (!guild.members.me.permissions.has(PermissionFlagsBits.ManageRoles)) {
-   console.error('Não foi possível criar cargos: falta a permissão Manage Roles no servidor.');
-   return;
+    console.error('Falta a permissão Manage Roles. Não foi possível sincronizar os cargos.');
+    return;
   }
-  // Remove country roles that duplicated the server's existing country tags.
-  for (const duplicateName of ['🇵🇹 Portugal', '🇪🇸 Espanha']) {
-   const duplicate = guild.roles.cache.find(role => role.name === duplicateName);
-   if (duplicate) {
-    await duplicate.delete('Remover cargo de país duplicado; já existe tag equivalente no servidor');
-    console.log('Cargo duplicado removido: '+duplicateName);
-   }
+  for (const spec of rankRoleSpecs) {
+    let role = await findRoleByNames(guild, [spec.name, ...spec.aliases]);
+    if (!role) {
+      await guild.roles.create({
+        name: spec.name, color: spec.color, hoist: true, mentionable: false,
+        reason: 'Configuração de cargos hierárquicos TDCC'
+      });
+      console.log('Cargo criado: ' + spec.name);
+    } else if (role.name !== spec.name) {
+      const previousName = role.name;
+      await role.setName(spec.name, 'Adicionar emoji ao cargo hierárquico TDCC');
+      console.log('Cargo atualizado: ' + previousName + ' → ' + spec.name);
+    }
   }
-  for (const spec of roleSpecs.filter(x => !['🇵🇹 Portugal', '🇪🇸 Espanha'].includes(x.name))) {
-   if (!guild.roles.cache.some(role => role.name === spec.name)) {
-    await guild.roles.create({
-     name:spec.name, color:spec.color, hoist:spec.hoist,
-     mentionable:false, reason:'Configuração inicial de cargos TDCC'
+  const originRole = await findRoleByNames(guild, ['TDCC origin']);
+  const mistakenOgRole = await findRoleByNames(guild, ['OG']);
+  if (originRole && mistakenOgRole && originRole.id !== mistakenOgRole.id) {
+    await mistakenOgRole.delete('Remover cargo OG duplicado; o cargo original da hierarquia é TDCC origin');
+    console.log('Cargo duplicado OG removido; TDCC origin preservado.');
+  } else if (!originRole) {
+    console.warn('TDCC origin não encontrado; não foi apagado nenhum cargo OG para evitar perda de cargo.');
+  }
+  for (const spec of countryRoleSpecs) {
+    const role = await findRoleByNames(guild, [spec.name, ...spec.aliases]);
+    if (!role) {
+      await guild.roles.create({
+        name: spec.name, color: spec.color, hoist: false, mentionable: false,
+        reason: 'Configuração de tags de país TDCC'
+      });
+      console.log('Tag de país criada: ' + spec.name);
+    }
+  }
+  console.log('Cargos TDCC sincronizados. Portugal PT, España ES, France FR e TDCC origin preservados.');
+}
+
+function json(res, status, value, headers = {}) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
+  res.end(JSON.stringify(value));
+}
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    req.on('data', chunk => {
+      data += chunk;
+      if (data.length > 100000) { reject(new Error('Pedido demasiado grande.')); req.destroy(); }
     });
-    console.log('Cargo criado: '+spec.name);
-   }
+    req.on('end', () => {
+      try { resolve(data ? JSON.parse(data) : {}); }
+      catch { reject(new Error('JSON inválido.')); }
+    });
+    req.on('error', reject);
+  });
+}
+function parseCookies(req) {
+  return Object.fromEntries(String(req.headers.cookie || '').split(';').map(x => x.trim()).filter(Boolean).map(x => {
+    const index = x.indexOf('=');
+    return index < 0 ? [x, ''] : [x.slice(0, index), decodeURIComponent(x.slice(index + 1))];
+  }));
+}
+function secureEqual(a, b) {
+  const aa = Buffer.from(String(a)), bb = Buffer.from(String(b));
+  return aa.length === bb.length && crypto.timingSafeEqual(aa, bb);
+}
+const sessions = new Map();
+const loginAttempts = new Map();
+function statePayload() {
+  const wipe = latestWipe() || latestAnyWipe();
+  const history = db.prepare('SELECT id,title,starts_at,ends_at,status,created_at FROM wipes ORDER BY id DESC LIMIT 12').all();
+  if (!wipe) {
+    return { wipe: null, participants: [], stats: { confirmed: 0, waiting: 0, maybe: 0, no: 0, total: 0 }, history, countries, ranks, settlementCounts: {} };
   }
-  console.log('Configuração de cargos TDCC concluída.');
- } catch (e) {
-  console.error('Erro ao criar cargos TDCC:', e);
- }
+  const participants = roster(wipe.id).map(x => ({
+    userId: x.user_id, username: x.username, vote: x.vote, state: x.state,
+    seatPosition: x.seatPosition, waitPosition: x.waitPosition, country: x.country || '',
+    server: x.server || '', settlement: x.settlement || '', coordX: x.coord_x || '',
+    coordY: x.coord_y || '', rank: x.rank || ''
+  }));
+  const settlementCounts = {};
+  for (const person of participants) {
+    if (person.settlement) settlementCounts[person.settlement] = (settlementCounts[person.settlement] || 0) + 1;
+  }
+  return { wipe, participants, stats: statsFor(wipe.id), history, countries, ranks, settlementCounts };
+}
+
+const dashboardServer = http.createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://' + (req.headers.host || 'localhost')).pathname;
+  if (path === '/health') return json(res, 200, { ok: true, service: 'TDCC Bot' });
+  if (path === '/' || path === '/dashboard') {
+    try {
+      const html = fs.readFileSync('/app/public/index.html', 'utf8');
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      return res.end(html);
+    } catch (error) {
+      console.error('Dashboard HTML indisponível:', error);
+      return json(res, 500, { error: 'Dashboard HTML não encontrado.' });
+    }
+  }
+  if (path === '/api/login' && req.method === 'POST') {
+    if (!DASHBOARD_PASSWORD) return json(res, 503, { error: 'Dashboard ainda sem palavra-passe configurada no Railway.' });
+    const ip = req.socket.remoteAddress || 'unknown';
+    const attempts = loginAttempts.get(ip) || { count: 0, until: Date.now() + 60000 };
+    if (attempts.until < Date.now()) { attempts.count = 0; attempts.until = Date.now() + 60000; }
+    if (attempts.count >= 8) return json(res, 429, { error: 'Demasiadas tentativas. Tenta novamente dentro de um minuto.' });
+    try {
+      const body = await readBody(req);
+      if (!secureEqual(body.password || '', DASHBOARD_PASSWORD)) {
+        attempts.count += 1;
+        loginAttempts.set(ip, attempts);
+        return json(res, 401, { error: 'Palavra-passe incorreta.' });
+      }
+      loginAttempts.delete(ip);
+      const token = crypto.randomBytes(32).toString('hex');
+      sessions.set(token, { expires: Date.now() + 12 * 60 * 60 * 1000 });
+      return json(res, 200, { ok: true }, { 'set-cookie': 'tdcc_session=' + token + '; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=43200' });
+    } catch (error) {
+      return json(res, 400, { error: error.message });
+    }
+  }
+  if (path === '/api/logout' && req.method === 'POST') {
+    const token = parseCookies(req).tdcc_session;
+    if (token) sessions.delete(token);
+    return json(res, 200, { ok: true }, { 'set-cookie': 'tdcc_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0' });
+  }
+
+  const token = parseCookies(req).tdcc_session;
+  const session = token && sessions.get(token);
+  if (!session || session.expires < Date.now()) {
+    if (token) sessions.delete(token);
+    return json(res, 401, { error: 'Sessão terminada.' });
+  }
+  session.expires = Date.now() + 12 * 60 * 60 * 1000;
+  try {
+    if (path === '/api/state' && req.method === 'GET') return json(res, 200, statePayload());
+
+    if (path === '/api/wipes' && req.method === 'POST') {
+      const body = await readBody(req);
+      const id = createWipe(body.title, body.start || null, body.days || DEFAULT_DURATION_DAYS, 'dashboard');
+      await refreshAllPanels();
+      return json(res, 201, { ok: true, id });
+    }
+    const wipeAction = path.match(/^\/api\/wipes\/(\d+)\/(close|reopen)$/);
+    if (wipeAction && req.method === 'POST') {
+      const id = Number(wipeAction[1]);
+      const wipe = getWipe(id);
+      if (!wipe) return json(res, 404, { error: 'Wipe não encontrado.' });
+      if (wipeAction[2] === 'close') {
+        db.prepare("UPDATE wipes SET status='closed' WHERE id=?").run(id);
+      } else {
+        db.prepare("UPDATE wipes SET status='closed' WHERE status='open'").run();
+        db.prepare("UPDATE wipes SET status='open' WHERE id=?").run(id);
+      }
+      await refreshPanel(id);
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/members' && req.method === 'POST') {
+      const body = await readBody(req);
+      const userId = String(body.userId || '');
+      const wipe = latestWipe();
+      if (!wipe) return json(res, 409, { error: 'Não existe um wipe aberto.' });
+      const existing = db.prepare('SELECT * FROM votes WHERE wipe_id=? AND user_id=?').get(wipe.id, userId);
+      if (!existing) return json(res, 404, { error: 'Participante não encontrado no wipe atual.' });
+      const country = body.country === undefined ? existing.country : (body.country || null);
+      if (country && !countries.includes(country)) return json(res, 400, { error: 'País inválido.' });
+      const vote = body.vote === undefined ? existing.vote : body.vote;
+      if (!['yes', 'maybe', 'no'].includes(vote)) return json(res, 400, { error: 'Estado de inscrição inválido.' });
+      setVote(wipe.id, userId, existing.username, vote, country);
+      const server = body.server === undefined ? existing.server : String(body.server).slice(0, 100);
+      const settlement = body.settlement === undefined ? existing.settlement : String(body.settlement).slice(0, 100);
+      const x = body.coordX === undefined ? existing.coord_x : String(body.coordX).slice(0, 30);
+      const y = body.coordY === undefined ? existing.coord_y : String(body.coordY).slice(0, 30);
+      db.prepare('UPDATE votes SET server=?,settlement=?,coord_x=?,coord_y=?,updated_at=? WHERE wipe_id=? AND user_id=?')
+        .run(server || null, settlement || null, x || null, y || null, new Date().toISOString(), wipe.id, userId);
+      if (body.country !== undefined) {
+        try { await setCountryDiscordRole(userId, country); }
+        catch (error) { console.warn('Tag de país não sincronizada:', error.message); }
+      }
+      if (body.rank !== undefined) await setRankDiscordRole(userId, body.rank || null);
+      await refreshPanel(wipe.id);
+      return json(res, 200, { ok: true });
+    }
+    return json(res, 404, { error: 'Endpoint não encontrado.' });
+  } catch (error) {
+    console.error('Erro no dashboard:', error);
+    return json(res, 400, { error: error.message || 'Erro inesperado.' });
+  }
+});
+dashboardServer.listen(PORT, '0.0.0.0', () => console.log('Dashboard privado ativo na porta ' + PORT));
+
+async function handleCommand(i) {
+  const cmd = i.commandName;
+  if (cmd === 'tdcc-help') {
+    return i.reply({ ephemeral: true, content:
+      '**🐢 TDCC — Ajuda**\n' +
+      '• /wipe-start — cria um wipe; por defeito dura 7 dias (só Líder).\n' +
+      '• /tdcc-painel — publica o painel interativo (Líder/Officer).\n' +
+      '• Botões Sim/Talvez/Não — registam a disponibilidade.\n' +
+      '• Menu de país — atualiza a tag independente do cargo hierárquico.\n' +
+      '• /wipe-server e /wipe-settlement — atualizam os teus dados de jogo.\n' +
+      '• /wipe-status e /wipe-list — mostram vagas e lista de espera.\n' +
+      '• /tdcc-dashboard — apresenta o link do painel privado.\n' +
+      '**Capacidade fixa: 50 confirmados; inscrições seguintes entram na lista de espera.**'
+    });
+  }
+  if (cmd === 'tdcc-dashboard') {
+    return i.reply({ ephemeral: true, content: DASHBOARD_URL
+      ? 'Dashboard privado: ' + DASHBOARD_URL
+      : 'O dashboard ainda está a ser configurado. Usa o link que a staff partilhou quando estiver disponível.' });
+  }
+  if (cmd === 'wipe-start') {
+    if (!(await hasAnyRole(i, leaderNames))) return i.reply({ ephemeral: true, content: 'Só o cargo 👑 Líder pode criar wipes.' });
+    try {
+      const duration = i.options.getInteger('duracao') || DEFAULT_DURATION_DAYS;
+      const id = createWipe(i.options.getString('titulo'), i.options.getString('inicio'), duration, i.user.id);
+      return i.reply({ content: '✅ Wipe criado (ID ' + id + '). Duração: ' + duration + ' dias. Usa /tdcc-painel para publicar as inscrições.' });
+    } catch (error) {
+      return i.reply({ ephemeral: true, content: error.message });
+    }
+  }
+  if (cmd === 'wipe-close' || cmd === 'wipe-reopen') {
+    if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Só Líder/Officer podem gerir o estado das inscrições.' });
+    const wipe = cmd === 'wipe-close' ? latestWipe() : latestAnyWipe();
+    if (!wipe) return i.reply({ ephemeral: true, content: 'Não existe nenhum wipe.' });
+    if (cmd === 'wipe-close') {
+      if (wipe.status !== 'open') return i.reply({ ephemeral: true, content: 'As inscrições já estão fechadas.' });
+      db.prepare("UPDATE wipes SET status='closed' WHERE id=?").run(wipe.id);
+    } else {
+      db.prepare("UPDATE wipes SET status='closed' WHERE status='open'").run();
+      db.prepare("UPDATE wipes SET status='open' WHERE id=?").run(wipe.id);
+    }
+    await refreshPanel(wipe.id);
+    return i.reply({ ephemeral: true, content: cmd === 'wipe-close' ? '🔒 Inscrições fechadas.' : '🟢 Inscrições reabertas para ' + wipe.title + '.' });
+  }
+
+  const wipe = latestWipe();
+  if (!wipe) return i.reply({ ephemeral: true, content: 'Não existe um wipe aberto neste momento.' });
+
+  if (cmd === 'wipe-vote') {
+    const vote = i.options.getString('voto'), country = i.options.getString('pais');
+    setVote(wipe.id, i.user.id, i.user.username, vote, country);
+    if (country) {
+      try { await setCountryDiscordRole(i.user.id, country); }
+      catch (error) { console.warn('Tag de país não atualizada:', error.message); }
+    }
+    await refreshPanel(wipe.id);
+    const person = roster(wipe.id).find(x => x.user_id === i.user.id);
+    const response = person && person.state === 'waiting'
+      ? '⏳ Voto registado. Estás na lista de espera na posição #' + person.waitPosition + '.'
+      : vote === 'yes' ? '✅ Inscrição confirmada. Tens uma das 50 vagas.'
+      : vote === 'maybe' ? 'Disponibilidade registada como Talvez.' : 'Disponibilidade registada como Não.';
+    return i.reply({ ephemeral: true, content: response });
+  }
+  if (cmd === 'wipe-server') {
+    updateGameDetails(wipe.id, i.user.id, i.user.username, { server: i.options.getString('servidor') });
+    await refreshPanel(wipe.id);
+    return i.reply({ ephemeral: true, content: 'Servidor atualizado.' });
+  }
+  if (cmd === 'wipe-settlement') {
+    const x = i.options.getNumber('x'), y = i.options.getNumber('y');
+    updateGameDetails(wipe.id, i.user.id, i.user.username, {
+      settlement: i.options.getString('nome'),
+      x: x === null ? null : String(x), y: y === null ? null : String(y)
+    });
+    await refreshPanel(wipe.id);
+    return i.reply({ ephemeral: true, content: 'Settlement e coordenadas atualizados.' });
+  }
+  if (cmd === 'wipe-status') return i.reply({ embeds: [statusEmbed(wipe)] });
+  if (cmd === 'wipe-list') {
+    const entries = roster(wipe.id);
+    const confirmed = entries.filter(x => x.state === 'confirmed'), waiting = entries.filter(x => x.state === 'waiting');
+    const line = list => list.length ? list.map((x, n) => (n + 1) + '. ' + x.username + (x.country ? ' · ' + x.country : '')).join('\n') : '—';
+    const content = '**✅ Confirmados (' + confirmed.length + '/50)**\n' + line(confirmed.slice(0, 18)) +
+      '\n\n**⏳ Lista de espera (' + waiting.length + ')**\n' + line(waiting.slice(0, 12)) +
+      '\n\nA lista completa está disponível no dashboard.';
+    return i.reply({ ephemeral: true, content: content.slice(0, 1900) });
+  }
+  if (cmd === 'tdcc-painel') {
+    if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Apenas Líder/Officer podem publicar o painel.' });
+    const previous = db.prepare('SELECT * FROM panel_messages WHERE wipe_id=?').get(wipe.id);
+    let message = null;
+    if (previous && previous.channel_id === i.channelId) {
+      try {
+        const channel = await client.channels.fetch(previous.channel_id);
+        message = await channel.messages.fetch(previous.message_id);
+        await message.edit({ embeds: [statusEmbed(wipe)], components: panelComponents() });
+      } catch { message = null; }
+    }
+    if (!message) message = await i.channel.send({ embeds: [statusEmbed(wipe)], components: panelComponents() });
+    db.prepare('INSERT INTO panel_messages(wipe_id,channel_id,message_id) VALUES(?,?,?) ON CONFLICT(wipe_id) DO UPDATE SET channel_id=excluded.channel_id,message_id=excluded.message_id')
+      .run(wipe.id, i.channelId, message.id);
+    return i.reply({ ephemeral: true, content: 'Painel de inscrições publicado/atualizado e ligado ao wipe ' + wipe.title + '.' });
+  }
+}
+
+client.on(Events.InteractionCreate, async i => {
+  try {
+    if (i.isChatInputCommand()) return await handleCommand(i);
+
+    if (i.isButton() && i.customId === 'tdcc_details') {
+      const modal = new ModalBuilder().setCustomId('tdcc_details_modal').setTitle('Os teus dados de jogo');
+      const server = new TextInputBuilder().setCustomId('server').setLabel('Servidor').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(100);
+      const settlement = new TextInputBuilder().setCustomId('settlement').setLabel('Settlement / localização').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(100);
+      const x = new TextInputBuilder().setCustomId('coord_x').setLabel('Coordenada X (opcional)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(30);
+      const y = new TextInputBuilder().setCustomId('coord_y').setLabel('Coordenada Y (opcional)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(30);
+      modal.addComponents(
+        new ActionRowBuilder().addComponents(server),
+        new ActionRowBuilder().addComponents(settlement),
+        new ActionRowBuilder().addComponents(x),
+        new ActionRowBuilder().addComponents(y)
+      );
+      return i.showModal(modal);
+    }
+
+    if (i.isButton()) {
+      const match = i.customId.match(/^tdcc_vote_(yes|maybe|no)$/);
+      if (!match) return;
+      const wipe = latestWipe();
+      if (!wipe) return i.reply({ ephemeral: true, content: 'Não há inscrições abertas neste momento.' });
+      const vote = match[1];
+      setVote(wipe.id, i.user.id, i.user.username, vote, null);
+      await refreshPanel(wipe.id);
+      const person = roster(wipe.id).find(x => x.user_id === i.user.id);
+      const response = vote === 'yes'
+        ? (person.state === 'waiting'
+          ? 'Ficaste na lista de espera, posição #' + person.waitPosition + '. A promoção é automática quando surgir uma vaga.'
+          : 'Inscrição confirmada. Tens uma das 50 vagas.')
+        : vote === 'maybe' ? 'Disponibilidade atualizada para Talvez.' : 'Disponibilidade atualizada para Não.';
+      return i.reply({ ephemeral: true, content: response });
+    }
+
+    if (i.isStringSelectMenu() && i.customId === 'tdcc_country') {
+      const wipe = latestWipe();
+      if (!wipe) return i.reply({ ephemeral: true, content: 'Não há inscrições abertas neste momento.' });
+      updateCountry(wipe.id, i.user.id, i.user.username, i.values[0]);
+      try { await setCountryDiscordRole(i.user.id, i.values[0]); }
+      catch (error) { console.warn('Tag de país não atualizada:', error.message); }
+      await refreshPanel(wipe.id);
+      return i.reply({ ephemeral: true, content: 'País atualizado: ' + i.values[0] + '. A tag correspondente também foi sincronizada.' });
+    }
+
+    if (i.isModalSubmit() && i.customId === 'tdcc_details_modal') {
+      const wipe = latestWipe();
+      if (!wipe) return i.reply({ ephemeral: true, content: 'Não há inscrições abertas neste momento.' });
+      const value = id => i.fields.getTextInputValue(id).trim();
+      updateGameDetails(wipe.id, i.user.id, i.user.username, {
+        server: value('server'), settlement: value('settlement'), x: value('coord_x'), y: value('coord_y')
+      });
+      await refreshPanel(wipe.id);
+      return i.reply({ ephemeral: true, content: 'Dados de servidor e settlement atualizados.' });
+    }
+  } catch (error) {
+    console.error('Erro de interação:', error);
+    if (i.isRepliable() && !i.replied && !i.deferred) {
+      await i.reply({ ephemeral: true, content: error.message || 'Ocorreu um erro. Contacta um Officer.' }).catch(() => {});
+    }
+  }
+});
+
+client.once(Events.ClientReady, async c => {
+  console.log('TDCC Bot online como ' + c.user.tag);
+  try {
+    await rest.put(Routes.applicationGuildCommands(DISCORD_CLIENT_ID, DISCORD_GUILD_ID), { body: commands });
+    console.log('Comandos slash TDCC registados.');
+    await ensureGuildRoles();
+    await refreshAllPanels();
+  } catch (error) {
+    console.error('Erro na configuração inicial TDCC:', error);
+  }
 });
 await client.login(DISCORD_TOKEN);
