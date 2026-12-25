@@ -2,7 +2,7 @@ import 'dotenv/config';
 import Database from 'better-sqlite3';
 import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder,
-  Events, GatewayIntentBits, REST, Routes, StringSelectMenuBuilder,
+  Events, GatewayIntentBits, REST, Routes, StringSelectMenuBuilder, LabelBuilder,
   ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits, ChannelType
 } from 'discord.js';
 import fs from 'node:fs';
@@ -1465,19 +1465,30 @@ client.on(Events.InteractionCreate, async i => {
         }
         const modal = new ModalBuilder().setCustomId('tdcc_details_modal_' + wipe.id).setTitle('Os teus dados de jogo');
         const saved = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipe.id, i.user.id);
-        const server = new TextInputBuilder().setCustomId('server').setLabel('Servidor').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(100);
-        const settlement = new TextInputBuilder().setCustomId('settlement').setLabel('Distrito + número (ex.: Highlands 45)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(100);
-        const x = new TextInputBuilder().setCustomId('coord_x').setLabel('Coordenada X (opcional)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(30);
-        const y = new TextInputBuilder().setCustomId('coord_y').setLabel('Coordenada Y (opcional)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(30);
+        const server = new TextInputBuilder().setCustomId('server').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(100).setPlaceholder('Ex.: 53070');
+        const settlementNumber = new TextInputBuilder().setCustomId('settlement_number').setStyle(TextInputStyle.Short).setRequired(false).setMinLength(1).setMaxLength(2).setPlaceholder('1–51');
+        const x = new TextInputBuilder().setCustomId('coord_x').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(30);
+        const y = new TextInputBuilder().setCustomId('coord_y').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(30);
+        const districtMenu = new StringSelectMenuBuilder()
+          .setCustomId('district')
+          .setPlaceholder('Seleciona um dos 10 distritos')
+          .setRequired(false)
+          .addOptions(districts.map(district => ({
+            label: district.name,
+            value: district.name,
+            description: 'Tier ' + district.tier,
+            default: saved?.district === district.name
+          })));
         if (saved?.server) server.setValue(saved.server);
-        if (saved?.settlement) settlement.setValue(saved.settlement);
+        if (saved?.settlement_no) settlementNumber.setValue(String(saved.settlement_no));
         if (saved?.coord_x) x.setValue(saved.coord_x);
         if (saved?.coord_y) y.setValue(saved.coord_y);
-        modal.addComponents(
-          new ActionRowBuilder().addComponents(server),
-          new ActionRowBuilder().addComponents(settlement),
-          new ActionRowBuilder().addComponents(x),
-          new ActionRowBuilder().addComponents(y)
+        modal.addLabelComponents(
+          new LabelBuilder().setLabel('Servidor').setTextInputComponent(server),
+          new LabelBuilder().setLabel('Distrito').setDescription('Escolhe diretamente no menu; não precisas de escrever o nome.').setStringSelectMenuComponent(districtMenu),
+          new LabelBuilder().setLabel('Número do settlement (1–51)').setTextInputComponent(settlementNumber),
+          new LabelBuilder().setLabel('Coordenada X (opcional)').setTextInputComponent(x),
+          new LabelBuilder().setLabel('Coordenada Y (opcional)').setTextInputComponent(y)
         );
         return i.showModal(modal);
       }
@@ -1527,9 +1538,24 @@ client.on(Events.InteractionCreate, async i => {
         return i.reply({ ephemeral: true, content: 'Este wipe já não está aberto.' });
       }
       const value = id => i.fields.getTextInputValue(id).trim();
-      updateGameDetails(wipe.id, i.user.id, i.user.username, {
-        server: value('server'), settlement: value('settlement'), x: value('coord_x'), y: value('coord_y')
-      });
+      const saved = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipe.id, i.user.id);
+      const selectedDistrict = i.fields.getStringSelectValues('district')[0] || saved?.district || '';
+      const numberInput = value('settlement_number');
+      const updateValues = {
+        server: value('server'),
+        x: value('coord_x'),
+        y: value('coord_y')
+      };
+      if (i.fields.getStringSelectValues('district')[0] || numberInput) {
+        const settlementNumber = numberInput ? Number(numberInput) : Number(saved?.settlement_no);
+        if (!selectedDistrict) throw new Error('Seleciona primeiro um distrito no menu.');
+        if (!Number.isInteger(settlementNumber) || settlementNumber < 1 || settlementNumber > 51) {
+          throw new Error('Introduz um número de settlement entre 1 e 51.');
+        }
+        updateValues.district = selectedDistrict;
+        updateValues.settlementNo = settlementNumber;
+      }
+      updateGameDetails(wipe.id, i.user.id, i.user.username, updateValues);
       await refreshPanel(wipe.id);
       const current = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipe.id, i.user.id);
       return i.reply({ ephemeral: true, content: 'Dados atualizados. ' +
