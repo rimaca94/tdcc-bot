@@ -601,6 +601,20 @@ async function ensureTdccRooms(guild) {
       }
       // Sync explicitly with the parent category, clearing any stale per-channel grants.
       await channel.lockPermissions();
+      if (spec.raidAlerts) {
+        // Alerts are readable by TDCC members, but only staff can write in the alert channel.
+        await channel.permissionOverwrites.set([], 'Configurar canal de alertas TDCC como leitura');
+        await channel.permissionOverwrites.edit(everyone, { ViewChannel: false },
+          'Ocultar alertas de raid a membros sem tag TDCC');
+        const accessRoles = new Map([...memberRoles, ...staffRoles].map(role => [role.id, role]));
+        for (const role of accessRoles.values()) {
+          const isStaff = staffRoleIds.has(role.id);
+          const permissions = { ViewChannel: true, ReadMessageHistory: true, SendMessages: isStaff };
+          if (isStaff) permissions.ManageMessages = true;
+          await channel.permissionOverwrites.edit(role, permissions,
+            'Permissões específicas do canal de alertas TDCC');
+        }
+      }
       syncedChannels += 1;
     }
     console.log('Categoria TDCC "' + group.category + '" configurada com ' + group.channels.length + ' salas.');
