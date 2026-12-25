@@ -446,6 +446,16 @@ async function ensureGuildRoles() {
       console.log('Tag de país criada: ' + spec.name);
     }
   }
+  let raidRole = await findRoleByNames(guild, ['Raid Response']);
+  if (!raidRole) {
+    raidRole = await guild.roles.create({
+      name: 'Raid Response', color: 0xE74C3C, hoist: false, mentionable: true,
+      reason: 'Cargo opcional para receber alertas de raid TDCC'
+    });
+    console.log('Cargo Raid Response criado.');
+  } else if (!raidRole.mentionable) {
+    await raidRole.setMentionable(true, 'Permitir menção do grupo de resposta a raids TDCC');
+  }
   console.log('Cargos TDCC sincronizados. Portugal PT, España ES, France FR e TDCC origin preservados.');
 }
 
