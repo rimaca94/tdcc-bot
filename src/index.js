@@ -1952,7 +1952,7 @@ async function handleCommand(i) {
     const endInput = i.options.getString('fim');
     const parseIsoDate = (value, label) => {
       if (!value) return null;
-      if (!/(Z|[+-]\\d{2}:\\d{2})$/i.test(value)) throw new Error(label + ' must include a timezone, e.g. 2026-12-27T23:59:00Z.');
+      if (!/(Z|[+-]\d{2}:\d{2})$/i.test(value)) throw new Error(label + ' must include a timezone, e.g. 2026-12-27T23:59:00Z.');
       const parsed = new Date(value);
       if (!Number.isFinite(parsed.getTime())) throw new Error(label + ' is not a valid date/time.');
       return parsed;
