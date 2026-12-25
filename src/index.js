@@ -268,7 +268,7 @@ function updateCountry(wipeId, userId, username, country) {
 }
 
 function getActiveRaidSession() {
-  return db.prepare("SELECT * FROM raid_sessions WHERE status='active' ORDER BY id DESC LIMIT 1").get() || null;
+  return db.prepare("SELECT s.*,w.title AS wipe_title FROM raid_sessions s LEFT JOIN wipes w ON w.id=s.wipe_id WHERE s.status='active' ORDER BY s.id DESC LIMIT 1").get() || null;
 }
 function getRaidSessionMember(sessionId, userId) {
   if (!sessionId || !userId) return null;
@@ -492,7 +492,7 @@ async function createRaidAlert(interaction, session, details, urgency, note) {
   const activeSession = getActiveRaidSession();
   if (!session || !activeSession || activeSession.id !== session.id) throw new Error('There is no active game session. Ask a Leader or Officer to start one first.');
   const member = await interaction.guild.members.fetch(interaction.user.id);
-  if (!isRaidSessionParticipant(session.id, interaction.user.id)) throw new Error('You must join the current game session in #raid-alertas before requesting reinforcements.');
+  if (!isRaidSessionParticipant(session.id, interaction.user.id)) throw new Error('You must be a Confirmed participant in the wipe selected for the current game session before requesting reinforcements.');
   if (!details || !details.district || !details.settlement_no) {
     throw new Error('Your current-session base is not registered. Use /raid-session-location to set your district and settlement first.');
   }
@@ -1334,7 +1334,7 @@ async function handleCommand(i) {
     const session = getActiveRaidSession();
     if (!session) return i.reply({ ephemeral: true, content: 'There is no active game session. Ask a Leader or Officer to start one.' });
     const current = getRaidSessionMember(session.id, i.user.id);
-    if (!current) return i.reply({ ephemeral: true, content: 'Press **I\'m playing** in #🚨・raid-alertas before setting your current-session base.' });
+    if (!current) return i.reply({ ephemeral: true, content: 'Only Confirmed participants in the wipe selected for the current game session can set a current-session base.' });
     const district = i.options.getString('district');
     const settlementNo = i.options.getInteger('settlement');
     const definition = districts.find(x => x.name === district);
@@ -1505,7 +1505,7 @@ client.on(Events.InteractionCreate, async i => {
       await i.deferReply({ ephemeral: true });
       const session = getActiveRaidSession();
       if (!session) return i.editReply({ content: 'There is no active game session. Ask a Leader or Officer to start one first.' });
-      if (!isRaidSessionParticipant(session.id, i.user.id)) return i.editReply({ content: "Press I'm playing in the session panel before requesting reinforcements." });
+      if (!isRaidSessionParticipant(session.id, i.user.id)) return i.editReply({ content: 'You must be a Confirmed participant in the wipe selected for this current game session before requesting reinforcements.' });
       const details = getRaidSessionMember(session.id, i.user.id);
       try {
         const result = await createRaidAlert(i, session, details, 'urgent', '');
