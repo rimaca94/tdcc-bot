@@ -400,6 +400,34 @@ async function refreshRaidMessage(raidId) {
 function isTdccMember(member) {
   return Boolean(member && member.roles.cache.some(role => tdccRoomMembershipAliases.includes(role.name)));
 }
+async function invalidateFormerDiscordMembers(guild) {
+  let members;
+  try {
+    members = await guild.members.fetch();
+  } catch (error) {
+    console.error('Could not verify existing Discord membership before access sync; former-member approvals were not changed: ' + error.message);
+    throw error;
+  }
+  const former = db.prepare("SELECT user_id FROM clan_applications WHERE status!='left_server'").all()
+    .filter(row => !members.has(row.user_id));
+  if (!former.length) {
+    console.log('Former-member approval reconciliation complete: no departed applicants found.');
+    return 0;
+  }
+  const activeSession = getActiveRaidSession();
+  const update = db.prepare("UPDATE clan_applications SET status='left_server',application_message_id=NULL WHERE user_id=?");
+  const removeSessionMember = activeSession
+    ? db.prepare('DELETE FROM raid_session_members WHERE session_id=? AND user_id=?')
+    : null;
+  db.transaction(() => {
+    for (const row of former) {
+      update.run(row.user_id);
+      if (removeSessionMember) removeSessionMember.run(activeSession.id, row.user_id);
+    }
+  })();
+  console.log('Former-member approval reconciliation complete: ' + former.length + ' absent user(s) now require a fresh TDCC application.');
+  return former.length;
+}
 function hasApprovedClanAccess(member) {
   if (!member || member.user?.bot) return false;
   const application = db.prepare('SELECT status FROM clan_applications WHERE user_id=?').get(member.id);
