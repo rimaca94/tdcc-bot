@@ -221,7 +221,7 @@ function statusEmbed(wipe) {
   if (maybe.length) appendGroups('🤔 Talvez (' + stats.maybe + ')', maybe.slice(0, 8),
     x => String(x.username).slice(0, 24) + (x.country ? ' · ' + shortCountry(x.country) : ''), 8);
   if (detailsOnly.length) appendGroups('📍 Dados de jogo sem disponibilidade (' + detailsOnly.length + ')',
-    detailsOnly.slice(0, 8), compact, 8);
+    detailsOnly, compact, 8);
   return new EmbedBuilder().setColor(wipe.status === 'open' ? 0x16A6B8 : 0x7F8C8D)
     .setTitle('🐢 TDCC — ' + wipe.title)
     .setDescription('**Período:** ' + formatDate(wipe.starts_at) + ' → ' + formatDate(wipe.ends_at) +
@@ -600,13 +600,7 @@ async function handleCommand(i) {
   }
   if (cmd === 'wipe-status') return i.reply({ embeds: [statusEmbed(wipe)] });
   if (cmd === 'wipe-list') {
-    const entries = roster(wipe.id);
-    const confirmed = entries.filter(x => x.state === 'confirmed'), waiting = entries.filter(x => x.state === 'waiting');
-    const line = list => list.length ? list.map((x, n) => (n + 1) + '. ' + x.username + (x.country ? ' · ' + x.country : '')).join(';\n') : '—';
-    const content = '**✅ Confirmados (' + confirmed.length + '/50)**\n' + line(confirmed.slice(0, 18)) +
-      '\n\n**⏳ Lista de espera (' + waiting.length + ')**\n' + line(waiting.slice(0, 12)) +
-      '\n\nA lista completa está disponível no dashboard.';
-    return i.reply({ ephemeral: true, content: content.slice(0, 1900) });
+    return i.reply({ embeds: [statusEmbed(wipe)], ephemeral: false });
   }
   if (cmd === 'tdcc-painel') {
     if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Apenas Líder/Officer podem publicar o painel.' });
