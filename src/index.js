@@ -1919,7 +1919,7 @@ async function handleCommand(i) {
     }
   }
   if (cmd === 'server-next') {
-    if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Só Líder/Officer podem definir o próximo server.' });
+    if (!(await hasAnyRole(i, staffNames)) && !isCrownAdmin(commandMember)) return i.reply({ ephemeral: true, content: 'Só a coroa, administradores, Líderes ou Officers podem definir o próximo server.' });
     const server = i.options.getString('servidor', true).trim().slice(0, 100);
     if (!server) return i.reply({ ephemeral: true, content: 'Indica o número ou nome do próximo server.' });
     const now = new Date().toISOString();
@@ -1930,14 +1930,14 @@ async function handleCommand(i) {
     return i.reply({ ephemeral: true, content: '⏭️ Próximo server atualizado para **' + server + '**. O painel em #proximo-server já foi atualizado.' });
   }
   if (cmd === 'server-next-clear') {
-    if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Só Líder/Officer podem limpar o próximo server.' });
+    if (!(await hasAnyRole(i, staffNames)) && !isCrownAdmin(commandMember)) return i.reply({ ephemeral: true, content: 'Só a coroa, administradores, Líderes ou Officers podem limpar o próximo server.' });
     db.prepare("DELETE FROM bot_settings WHERE key IN ('next_game_server','next_game_server_updated_by','next_game_server_updated_at')").run();
     await refreshServerInfoPanels(i.guild);
     return i.reply({ ephemeral: true, content: 'O próximo server foi limpo e o painel em #proximo-server foi atualizado.' });
   }
 
   if (cmd === 'raid-session-start') {
-    if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Only Leaders and Officers can start a game session.' });
+    if (!(await hasAnyRole(i, staffNames)) && !isCrownAdmin(commandMember)) return i.reply({ ephemeral: true, content: 'Only crown admins, server Administrators, Leaders or Officers can start a game session.' });
     const existing = getActiveRaidSession();
     if (existing) return i.reply({ ephemeral: true, content: 'A game session is already active on server ' + existing.server + '. End it with /raid-session-end before starting another.' });
     const server = i.options.getString('server').trim();
@@ -1965,7 +1965,7 @@ async function handleCommand(i) {
   }
 
   if (cmd === 'raid-session-end') {
-    if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Only Leaders and Officers can end the current game session.' });
+    if (!(await hasAnyRole(i, staffNames)) && !isCrownAdmin(commandMember)) return i.reply({ ephemeral: true, content: 'Only crown admins, server Administrators, Leaders or Officers can end the current game session.' });
     const session = getActiveRaidSession();
     if (!session) return i.reply({ ephemeral: true, content: 'There is no active game session.' });
     const now = new Date().toISOString();
