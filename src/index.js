@@ -594,19 +594,42 @@ function statePayload() {
   const wipe = latestWipe() || latestAnyWipe();
   const history = db.prepare('SELECT id,title,starts_at,ends_at,status,created_at FROM wipes ORDER BY id DESC LIMIT 12').all();
   if (!wipe) {
-    return { wipe: null, participants: [], stats: { confirmed: 0, waiting: 0, maybe: 0, no: 0, total: 0 }, history, countries, ranks, settlementCounts: {} };
+    return { wipe: null, participants: [], stats: { confirmed: 0, waiting: 0, maybe: 0, no: 0, total: 0 },
+      history, countries, ranks, districts, settlementCounts: {}, locationHistory: [] };
   }
-  const participants = roster(wipe.id).map(x => ({
+  const voted = roster(wipe.id).map(x => ({
     userId: x.user_id, username: x.username, vote: x.vote, state: x.state,
     seatPosition: x.seatPosition, waitPosition: x.waitPosition, country: x.country || '',
-    server: x.server || '', settlement: x.settlement || '', coordX: x.coord_x || '',
+    server: x.server || '', settlement: x.settlement || '', district: x.district || '',
+    settlementNo: x.settlement_no || '', tier: x.tier || '', coordX: x.coord_x || '',
     coordY: x.coord_y || '', rank: x.rank || ''
   }));
+  const votedIds = new Set(voted.map(x => x.userId));
+  const detailsOnly = db.prepare(\`SELECT g.*,p.country,p.rank FROM game_details g
+    LEFT JOIN votes v ON v.wipe_id=g.wipe_id AND v.user_id=g.user_id
+    LEFT JOIN profiles p ON p.user_id=g.user_id
+    WHERE g.wipe_id=? AND v.user_id IS NULL ORDER BY g.updated_at DESC\`).all(wipe.id)
+    .map(x => ({
+      userId: x.user_id, username: x.username, vote: null, state: 'details',
+      seatPosition: null, waitPosition: null, country: x.country || '',
+      server: x.server || '', settlement: x.settlement || '', district: x.district || '',
+      settlementNo: x.settlement_no || '', tier: x.tier || '', coordX: x.coord_x || '',
+      coordY: x.coord_y || '', rank: x.rank || ''
+    }));
+  const participants = [...voted, ...detailsOnly];
   const settlementCounts = {};
   for (const person of participants) {
     if (person.settlement) settlementCounts[person.settlement] = (settlementCounts[person.settlement] || 0) + 1;
   }
-  return { wipe, participants, stats: statsFor(wipe.id), history, countries, ranks, settlementCounts };
+  const locationHistory = db.prepare('SELECT * FROM settlement_history WHERE wipe_id=? ORDER BY id DESC LIMIT 50').all(wipe.id)
+    .map(x => ({
+      id: x.id, userId: x.user_id, username: x.username,
+      fromLocation: x.from_district ? x.from_district + ' ' + x.from_number : 'Não registado',
+      fromTier: x.from_tier || null,
+      toLocation: x.to_district + ' ' + x.to_number,
+      toTier: x.to_tier, changedAt: x.changed_at, source: x.source
+    }));
+  return { wipe, participants, stats: statsFor(wipe.id), history, countries, ranks, districts, settlementCounts, locationHistory };
 }
 
 const dashboardServer = http.createServer(async (req, res) => {
@@ -680,19 +703,33 @@ const dashboardServer = http.createServer(async (req, res) => {
       const wipe = latestWipe();
       if (!wipe) return json(res, 409, { error: 'Não existe um wipe aberto.' });
       const existing = db.prepare('SELECT * FROM votes WHERE wipe_id=? AND user_id=?').get(wipe.id, userId);
-      if (!existing) return json(res, 404, { error: 'Participante não encontrado no wipe atual.' });
       const existingDetails = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipe.id, userId);
-      const country = body.country === undefined ? existing.country : (body.country || null);
+      const profile = db.prepare('SELECT * FROM profiles WHERE user_id=?').get(userId);
+      if (!existing && !existingDetails) return json(res, 404, { error: 'Participante não encontrado no wipe atual.' });
+      const username = existing?.username || existingDetails?.username || userId;
+      const country = body.country === undefined ? (existing?.country || profile?.country || null) : (body.country || null);
       if (country && !countries.includes(country)) return json(res, 400, { error: 'País inválido.' });
-      const vote = body.vote === undefined ? existing.vote : body.vote;
-      if (!['yes', 'maybe', 'no'].includes(vote)) return json(res, 400, { error: 'Estado de inscrição inválido.' });
-      setVote(wipe.id, userId, existing.username, vote, country);
-      if (body.country !== undefined) updateCountry(wipe.id, userId, existing.username, country);
+      const vote = body.vote;
+      if (vote !== undefined) {
+        if (!['yes', 'maybe', 'no'].includes(vote)) return json(res, 400, { error: 'Estado de inscrição inválido.' });
+        setVote(wipe.id, userId, username, vote, country);
+      }
+      if (body.country !== undefined) {
+        if (existing) updateCountry(wipe.id, userId, username, country);
+        else if (country) upsertProfile(userId, username, country);
+        else db.prepare('UPDATE profiles SET country=NULL,updated_at=CURRENT_TIMESTAMP WHERE user_id=?').run(userId);
+      }
       const server = body.server === undefined ? existingDetails?.server : String(body.server).slice(0, 100);
-      const settlement = body.settlement === undefined ? existingDetails?.settlement : String(body.settlement).slice(0, 100);
       const x = body.coordX === undefined ? existingDetails?.coord_x : String(body.coordX).slice(0, 30);
       const y = body.coordY === undefined ? existingDetails?.coord_y : String(body.coordY).slice(0, 30);
-      updateGameDetails(wipe.id, userId, existing.username, { server, settlement, x, y });
+      const locationValues = {};
+      if (body.district !== undefined) {
+        locationValues.district = body.district || null;
+        locationValues.settlementNo = body.settlementNo === '' ? null : Number(body.settlementNo);
+      } else if (body.settlement !== undefined && String(body.settlement).trim()) {
+        locationValues.settlement = String(body.settlement).slice(0, 100);
+      }
+      updateGameDetails(wipe.id, userId, username, { server, x, y, ...locationValues }, 'dashboard');
       if (body.country !== undefined) {
         try { await setCountryDiscordRole(userId, country); }
         catch (error) { console.warn('Tag de país não sincronizada:', error.message); }
