@@ -1102,22 +1102,38 @@ function clanApplicationPanelEmbed() {
     )
     .setFooter({ text: 'TDCC · Clan recruitment' });
 }
+function countryLabel(country) {
+  const option = applicationCountries.find(item => item.value === country);
+  if (option) return option.emoji + ' ' + option.label;
+  return country ? '🌍 ' + country : 'Not provided';
+}
 function clanApplicationReviewEmbed(application, status = 'pending', reviewer = null) {
   const title = status === 'approved' ? '✅ TDCC application approved'
     : status === 'rejected' ? '❌ TDCC application declined'
     : '📨 New TDCC clan application';
   const color = status === 'approved' ? 0x2ECC71 : status === 'rejected' ? 0xE74C3C : 0xD99B43;
-  const embed = new EmbedBuilder()
+  return new EmbedBuilder()
     .setColor(color)
     .setTitle(title)
     .setDescription('**Applicant:** <@' + application.user_id + '> (' + application.discord_username + ')\\n**Discord ID:** `' + application.user_id + '`')
     .addFields(
       { name: 'Rob Run username', value: application.game_username || '—', inline: true },
-      { name: 'Game / clan experience', value: application.experience || '—', inline: false },
-      { name: 'Why TDCC?', value: application.motivation || '—', inline: false },
-      { name: 'Availability / timezone', value: application.availability || 'Not provided', inline: false }
+      { name: 'Country', value: countryLabel(application.country), inline: true },
+      { name: 'Preferred language', value: application.language || 'Not provided', inline: true },
+      { name: 'About the applicant', value: application.experience || application.motivation || '—', inline: false },
+      { name: 'Availability / timezone', value: application.availability || 'Included in the answer above', inline: false }
     )
     .setFooter({ text: status === 'pending' ? 'TDCC · Waiting for a crown admin decision' : 'TDCC · Reviewed by ' + (reviewer || 'admin') });
+}
+function countryRoleRequestEmbed(request, status = 'pending', reviewer = null, roleName = null) {
+  const title = status === 'approved' ? '✅ New country tag approved'
+    : status === 'rejected' ? '❌ New country tag declined'
+    : '🌍 New country tag request';
+  const embed = new EmbedBuilder()
+    .setColor(status === 'approved' ? 0x2ECC71 : status === 'rejected' ? 0xE74C3C : 0xD99B43)
+    .setTitle(title)
+    .setDescription('**Country:** ' + request.country_name + '\\n**Applicant:** <@' + request.user_id + '> (' + request.user_id + ')\\n**Requested role:** ' + (roleName || ('🌍 ' + request.country_name)))
+    .setFooter({ text: status === 'pending' ? 'TDCC · Crown admin approval required' : 'TDCC · Reviewed by ' + (reviewer || 'admin') });
   return embed;
 }
 
