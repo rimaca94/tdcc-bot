@@ -91,6 +91,7 @@ db.exec([
   'CREATE INDEX IF NOT EXISTS idx_raids_wipe_status ON raids(wipe_id,status)',
   'CREATE INDEX IF NOT EXISTS idx_raids_requester_status ON raids(requester_id,status)',
   "CREATE TABLE IF NOT EXISTS raid_responses (raid_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, response TEXT NOT NULL CHECK(response IN ('helping','unavailable')), updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(raid_id,user_id), FOREIGN KEY(raid_id) REFERENCES raids(id) ON DELETE CASCADE)",
+  'CREATE TABLE IF NOT EXISTS raid_preferences (user_id TEXT PRIMARY KEY, opted_out INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
   'INSERT OR IGNORE INTO profiles(user_id,username,country) SELECT v.user_id,v.username,v.country FROM votes v WHERE v.rowid IN (SELECT MAX(rowid) FROM votes GROUP BY user_id)',
   'INSERT OR IGNORE INTO game_details(wipe_id,user_id,username,server,settlement,coord_x,coord_y,updated_at) SELECT wipe_id,user_id,username,server,settlement,coord_x,coord_y,COALESCE(updated_at,joined_at) FROM votes WHERE server IS NOT NULL OR settlement IS NOT NULL OR coord_x IS NOT NULL OR coord_y IS NOT NULL',
   "UPDATE votes SET yes_since=COALESCE(yes_since,joined_at),updated_at=COALESCE(updated_at,joined_at) WHERE vote='yes'",
@@ -109,7 +110,7 @@ db.prepare("SELECT * FROM game_details WHERE settlement IS NOT NULL AND district
 });
 
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildInvites, GatewayIntentBits.GuildVoiceStates] });
+const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildInvites, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMembers] });
 const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
 const commands = [
   { name: 'wipe-start', description: 'Criar um wipe de 7 dias por defeito (apenas Líder)', options: [
@@ -137,16 +138,16 @@ const commands = [
   { name: 'wipe-reopen', description: 'Reabrir inscrições (Líder/Officer)' },
   { name: 'tdcc-painel', description: 'Publicar ou atualizar painel de inscrição' },
   { name: 'tdcc-dashboard', description: 'Ver o link do dashboard privado' },
-  { name: 'raid', description: 'Pedir reforços: a tua base está a ser raidada', options: [
-    { name: 'urgencia', description: 'Prioridade do pedido', type: 3, required: false, choices: [
-      { name: '🚨 Urgente', value: 'urgent' }, { name: 'Normal', value: 'normal' }
+  { name: 'raid', description: 'Request reinforcements because your base is being raided', options: [
+    { name: 'urgency', description: 'Priority of the request', type: 3, required: false, choices: [
+      { name: '🚨 Urgent', value: 'urgent' }, { name: 'Normal', value: 'normal' }
     ]},
-    { name: 'detalhes', description: 'Informação adicional para quem vai ajudar', type: 3, required: false, max_length: 200 }
+    { name: 'details', description: 'Additional information for the responders', type: 3, required: false, max_length: 200 }
   ]},
-  { name: 'raid-status', description: 'Ver pedidos de reforço em aberto neste wipe' },
-  { name: 'raid-optin', description: 'Receber menções dos alertas de raid' },
-  { name: 'raid-optout', description: 'Deixar de receber menções dos alertas de raid' },
-  { name: 'raid-history', description: 'Consultar histórico de pedidos de raid (staff)' },
+  { name: 'raid-status', description: 'View open raid alerts for this wipe' },
+  { name: 'raid-optin', description: 'Re-enable Raid Response notifications' },
+  { name: 'raid-optout', description: 'Stop receiving Raid Response notifications' },
+  { name: 'raid-history', description: 'View recent raid requests (staff only)' },
   { name: 'tdcc-help', description: 'Ajuda do TDCC Bot' }
 ];
 
@@ -257,46 +258,81 @@ function getRaidResponses(raidId) {
 }
 function raidEmbed(raidId) {
   const raid = getRaid(raidId);
-  if (!raid) throw new Error('Pedido de raid não encontrado.');
+  if (!raid) throw new Error('Raid request not found.');
   const responses = getRaidResponses(raidId);
   const helpers = responses.filter(x => x.response === 'helping');
   const unavailable = responses.filter(x => x.response === 'unavailable');
   const names = rows => rows.length ? rows.slice(0, 15).map(x => '<@' + x.user_id + '>').join(', ') : '—';
   const base = raid.district + ' ' + raid.settlement_no + ' · Tier ' + raid.tier;
   const voice = raid.voice_channel_id ? '<#' + raid.voice_channel_id + '>' :
-    (raid.voice_channel_name || 'Sala de voz não identificada');
+    (raid.voice_channel_name || 'Voice channel not identified');
   const coords = raid.coord_x || raid.coord_y
     ? String(raid.coord_x || '?') + ', ' + String(raid.coord_y || '?')
-    : 'Não registadas';
+    : 'Not provided';
   return new EmbedBuilder()
     .setColor(raid.status === 'open' ? (raid.urgency === 'urgent' ? 0xD94B55 : 0xD99B43) : 0x65727C)
-    .setTitle((raid.status === 'open' ? '🚨 RAID ALERT' : '🏁 RAID RESOLVIDO') + ' · ' + raid.requester_username)
+    .setTitle((raid.status === 'open' ? '🚨 RAID ALERT' : '🏁 RAID RESOLVED') + ' · ' + raid.requester_username)
     .setDescription(
       '**Wipe:** ' + raid.wipe_title +
-      '\n**Pedido:** A minha base está a ser raidada' +
-      '\n**Servidor:** ' + (raid.server || 'Não registado') +
+      '\n**Request:** My base is being raided' +
+      '\n**Server:** ' + (raid.server || 'Not registered') +
       '\n**Base:** **' + base + '**' +
-      '\n**Coordenadas:** ' + coords +
-      '\n**Call:** ' + voice +
-      '\n**Urgência:** ' + (raid.urgency === 'urgent' ? '🚨 Urgente' : 'Normal') +
-      (raid.details ? '\n**Informação adicional:** ' + raid.details : '') +
-      '\n**Pedido criado:** ' + formatDate(raid.created_at) +
-      (raid.status === 'open' ? '' : '\n**Resolvido:** ' + formatDate(raid.resolved_at))
+      '\n**Coordinates:** ' + coords +
+      '\n**Voice call:** ' + voice +
+      '\n**Urgency:** ' + (raid.urgency === 'urgent' ? '🚨 Urgent' : 'Normal') +
+      (raid.details ? '\n**Additional information:** ' + raid.details : '') +
+      '\n**Created:** ' + formatDate(raid.created_at) +
+      (raid.status === 'open' ? '' : '\n**Resolved:** ' + formatDate(raid.resolved_at))
     )
     .addFields(
-      { name: '🏃 Vão ajudar (' + helpers.length + ')', value: names(helpers), inline: false },
-      { name: '⛔ Não conseguem (' + unavailable.length + ')', value: names(unavailable), inline: false }
+      { name: '🏃 Responding (' + helpers.length + ')', value: names(helpers), inline: false },
+      { name: '⛔ Unavailable (' + unavailable.length + ')', value: names(unavailable), inline: false }
     )
-    .setFooter({ text: 'TDCC · Raid Response · Pedido #' + raid.id });
+    .setFooter({ text: 'TDCC · Raid Response · Request #' + raid.id });
 }
 function raidComponents(raidId, disabled = false) {
   return [
     new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('raid_help_' + raidId).setLabel('Vou ajudar').setEmoji('🏃').setStyle(ButtonStyle.Success).setDisabled(disabled),
-      new ButtonBuilder().setCustomId('raid_unavailable_' + raidId).setLabel('Não consigo').setEmoji('⛔').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
-      new ButtonBuilder().setCustomId('raid_resolve_' + raidId).setLabel('Resolvido').setEmoji('🏁').setStyle(ButtonStyle.Danger).setDisabled(disabled)
+      new ButtonBuilder().setCustomId('raid_help_' + raidId).setLabel('I can help').setEmoji('🏃').setStyle(ButtonStyle.Success).setDisabled(disabled),
+      new ButtonBuilder().setCustomId('raid_unavailable_' + raidId).setLabel("Can't help").setEmoji('⛔').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
+      new ButtonBuilder().setCustomId('raid_resolve_' + raidId).setLabel('Resolved').setEmoji('🏁').setStyle(ButtonStyle.Danger).setDisabled(disabled)
     )
   ];
+}
+function raidRequestComponents() {
+  return [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('raid_request_help').setLabel('I AM BEING RAIDED').setEmoji('🚨').setStyle(ButtonStyle.Danger)
+  )];
+}
+function raidPanelEmbed() {
+  return new EmbedBuilder()
+    .setColor(0xD94B55)
+    .setTitle('🚨 TDCC · RAID RESPONSE')
+    .setDescription('**Under attack? Request reinforcements with one click.**\n\nPress the button below and the bot will publish your raid alert, notify all subscribed TDCC members, and include your registered base, server and current voice channel.')
+    .addFields(
+      { name: 'Before requesting help', value: 'Register your location with `/wipe-settlement` and your server with `/wipe-server`. Join a voice channel so responders can join your call automatically.', inline: false },
+      { name: 'Need to change notifications?', value: 'All TDCC members are subscribed by default. Use `/raid-optout` to stop notifications or `/raid-optin` to re-enable them.', inline: false }
+    )
+    .setFooter({ text: 'TDCC · Emergency response channel' });
+}
+async function ensureRaidPanel(guild) {
+  const channel = guild.channels.cache.find(ch => ch.name === '🚨・raid-alertas' && ch.type === ChannelType.GuildText);
+  if (!channel) {
+    console.error('Raid alerts channel not found; persistent request panel was not published.');
+    return;
+  }
+  const savedId = db.prepare("SELECT value FROM bot_settings WHERE key='raid_panel_message_id'").get()?.value;
+  let message = null;
+  if (savedId) message = await channel.messages.fetch(savedId).catch(() => null);
+  const payload = { embeds: [raidPanelEmbed()], components: raidRequestComponents() };
+  if (message) {
+    await message.edit(payload);
+    console.log('Persistent raid request panel updated.');
+  } else {
+    message = await channel.send(payload);
+    db.prepare("INSERT INTO bot_settings(key,value) VALUES('raid_panel_message_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").run(message.id);
+    console.log('Persistent raid request panel published.');
+  }
 }
 async function refreshRaidMessage(raidId) {
   const raid = getRaid(raidId);
@@ -316,6 +352,65 @@ async function refreshRaidMessage(raidId) {
 function isTdccMember(member) {
   return Boolean(member && member.roles.cache.some(role => tdccRoomMembershipAliases.includes(role.name)));
 }
+function hasRaidOptedOut(userId) {
+  return db.prepare('SELECT opted_out FROM raid_preferences WHERE user_id=?').get(userId)?.opted_out === 1;
+}
+async function syncRaidResponseForMember(member, raidRole = null) {
+  if (!member || member.user?.bot) return;
+  const role = raidRole || member.guild.roles.cache.find(x => x.name === 'Raid Response');
+  if (!role) return;
+  const shouldSubscribe = isTdccMember(member) && !hasRaidOptedOut(member.id);
+  const hasRole = member.roles.cache.has(role.id);
+  if (shouldSubscribe && !hasRole) {
+    await member.roles.add(role, 'Automatic default subscription for TDCC raid alerts');
+    return 'added';
+  }
+  if (!shouldSubscribe && hasRole) {
+    await member.roles.remove(role, 'Remove Raid Response from non-members or opted-out members');
+    return 'removed';
+  }
+  return 'unchanged';
+}
+async function syncRaidResponseMembers(guild) {
+  let members;
+  try {
+    members = await guild.members.fetch();
+  } catch (error) {
+    console.error('Could not fetch all guild members for Raid Response sync. Enable the Server Members Intent in the Discord Developer Portal. ' + error.message);
+    return;
+  }
+  const role = guild.roles.cache.find(x => x.name === 'Raid Response');
+  if (!role) {
+    console.error('Raid Response role not found; member subscription sync skipped.');
+    return;
+  }
+  let added = 0, removed = 0, failed = 0;
+  for (const member of members.values()) {
+    if (!isTdccMember(member) && !member.roles.cache.has(role.id)) continue;
+    try {
+      const result = await syncRaidResponseForMember(member, role);
+      if (result === 'added') added++;
+      if (result === 'removed') removed++;
+    } catch (error) {
+      failed++;
+      console.warn('Could not sync Raid Response for ' + member.user.tag + ': ' + error.message);
+    }
+  }
+  console.log('Raid Response member sync complete. Added: ' + added + '; removed: ' + removed + '; failed: ' + failed + '.');
+}
+client.on(Events.GuildMemberAdd, async member => {
+  try { await syncRaidResponseForMember(member); }
+  catch (error) { console.warn('Raid Response join sync failed: ' + error.message); }
+});
+client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
+  try {
+    if (isTdccMember(oldMember) !== isTdccMember(newMember) || isTdccMember(newMember)) {
+      await syncRaidResponseForMember(newMember);
+    }
+  } catch (error) {
+    console.warn('Raid Response role update sync failed: ' + error.message);
+  }
+});
 async function createRaidAlert(interaction, wipe, details, urgency, note) {
   const member = await interaction.guild.members.fetch(interaction.user.id);
   if (!isTdccMember(member)) throw new Error('Este comando está reservado a membros com uma tag TDCC.');
@@ -348,7 +443,7 @@ async function createRaidAlert(interaction, wipe, details, urgency, note) {
     ).lastInsertRowid);
   try {
     const responseRole = interaction.guild.roles.cache.find(role => role.name === 'Raid Response');
-    const content = (urgency === 'urgent' ? '🚨 **PEDIDO URGENTE DE REFORÇOS** ' : '🆘 **PEDIDO DE REFORÇOS** ') +
+    const content = (urgency === 'urgent' ? '🚨 **URGENT REINFORCEMENTS NEEDED** ' : '🆘 **REINFORCEMENTS NEEDED** ') +
       (responseRole ? '<@&' + responseRole.id + '> ' : '') +
       '— <@' + interaction.user.id + '>';
     const message = await alertChannel.send({
@@ -1077,9 +1172,9 @@ async function handleCommand(i) {
       '• /wipe-server e /wipe-settlement — atualizam os teus dados de jogo.\n' +
       '• /wipe-status e /wipe-list — mostram vagas e lista de espera.\n' +
       '• /tdcc-dashboard — apresenta o link do painel privado.\n' +
-      '• /raid — pede reforços com a tua base e call preenchidas automaticamente.\n' +
-      '• /raid-optin e /raid-optout — ativar/desativar menções de emergência.\n' +
-      '• /raid-status e /raid-history — consultar pedidos e histórico.\n' +
+      '• /raid — request reinforcements; your registered base and voice call are included automatically.\n' +
+      '• /raid-optout and /raid-optin — stop or re-enable emergency notifications (members are subscribed by default).\n' +
+      '• /raid-status and /raid-history — view current requests and raid history.\n' +
       '**Capacidade fixa: 50 confirmados; inscrições seguintes entram na lista de espera.**'
     });
   }
@@ -1090,20 +1185,20 @@ async function handleCommand(i) {
   }
 
   if (cmd === 'raid-optin' || cmd === 'raid-optout') {
-    if (!i.guild) return i.reply({ ephemeral: true, content: 'Este comando só funciona no servidor TDCC.' });
+    if (!i.guild) return i.reply({ ephemeral: true, content: 'This command only works in the TDCC server.' });
     await i.deferReply({ ephemeral: true });
     const member = await i.guild.members.fetch(i.user.id);
     const role = i.guild.roles.cache.find(x => x.name === 'Raid Response');
-    if (!role) return i.editReply({ content: 'O cargo Raid Response ainda não existe. Contacta um Officer.' });
+    if (!role) return i.editReply({ content: 'The Raid Response role is missing. Please contact an Officer.' });
+    if (!isTdccMember(member)) return i.editReply({ content: 'This feature is only available to TDCC members.' });
     if (cmd === 'raid-optin') {
-      if (!isTdccMember(member)) return i.editReply({ content: 'Precisas de uma tag de membro TDCC para aderir aos alertas.' });
-      if (member.roles.cache.has(role.id)) return i.editReply({ content: 'Já estás inscrito nos alertas de raid.' });
-      await member.roles.add(role, 'Inscrição voluntária nos alertas de raid TDCC');
-      return i.editReply({ content: '✅ Ficaste inscrito nos alertas. Vais receber a menção @Raid Response quando alguém pedir reforços.' });
+      db.prepare("INSERT INTO raid_preferences(user_id,opted_out) VALUES(?,0) ON CONFLICT(user_id) DO UPDATE SET opted_out=0,updated_at=CURRENT_TIMESTAMP").run(i.user.id);
+      if (!member.roles.cache.has(role.id)) await member.roles.add(role, 'Member re-enabled TDCC raid alert notifications');
+      return i.editReply({ content: '✅ You are subscribed to raid alerts. You will be mentioned whenever reinforcements are requested.' });
     }
-    if (!member.roles.cache.has(role.id)) return i.editReply({ content: 'Já não estás inscrito nos alertas de raid.' });
-    await member.roles.remove(role, 'Remoção voluntária dos alertas de raid TDCC');
-    return i.editReply({ content: '🔕 Deixaste de receber menções de Raid Response. Continuas a poder ver os alertas.' });
+    db.prepare("INSERT INTO raid_preferences(user_id,opted_out) VALUES(?,1) ON CONFLICT(user_id) DO UPDATE SET opted_out=1,updated_at=CURRENT_TIMESTAMP").run(i.user.id);
+    if (member.roles.cache.has(role.id)) await member.roles.remove(role, 'Member opted out of TDCC raid alert notifications');
+    return i.editReply({ content: '🔕 You will no longer receive Raid Response mentions. You can still view the alert channel and respond to requests.' });
   }
 
   if (cmd === 'raid') {
@@ -1111,16 +1206,16 @@ async function handleCommand(i) {
     const wipe = latestWipe();
     if (!wipe) return i.reply({ ephemeral: true, content: 'Não existe um wipe aberto neste momento.' });
     const details = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipe.id, i.user.id);
-    const urgency = i.options.getString('urgencia') || 'urgent';
-    const note = i.options.getString('detalhes') || '';
+    const urgency = i.options.getString('urgency') || 'urgent';
+    const note = i.options.getString('details') || '';
     await i.deferReply({ ephemeral: true });
     try {
       const result = await createRaidAlert(i, wipe, details, urgency, note);
       return i.editReply({
-        content: '🚨 **Pedido de reforços publicado!**\n' +
+        content: '🚨 **Your reinforcements request has been posted!**\n' +
           'Base: **' + details.district + ' ' + details.settlement_no + ' · Tier ' + details.tier + '**\n' +
-          (result.voiceChannel ? 'Call identificada: <#' + result.voiceChannel.id + '>\n' : 'Não estavas numa sala de voz quando pediste ajuda.\n') +
-          'Acompanha as respostas aqui: ' + result.messageUrl
+          (result.voiceChannel ? 'Voice call detected: <#' + result.voiceChannel.id + '>\n' : 'You were not in a voice channel when you requested help.\n') +
+          'Follow the responses here: ' + result.messageUrl
       });
     } catch (error) {
       return i.editReply({ content: error.message });
@@ -1128,42 +1223,42 @@ async function handleCommand(i) {
   }
 
   if (cmd === 'raid-status') {
-    if (!i.guild) return i.reply({ ephemeral: true, content: 'Este comando só funciona no servidor TDCC.' });
+    if (!i.guild) return i.reply({ ephemeral: true, content: 'This command only works in the TDCC server.' });
     await i.deferReply({ ephemeral: true });
     const member = await i.guild.members.fetch(i.user.id);
-    if (!isTdccMember(member)) return i.editReply({ content: 'Este comando está reservado a membros TDCC.' });
+    if (!isTdccMember(member)) return i.editReply({ content: 'This command is only available to TDCC members.' });
     const wipe = latestWipe() || latestAnyWipe();
-    if (!wipe) return i.editReply({ content: 'Ainda não existem wipes.' });
+    if (!wipe) return i.editReply({ content: 'No wipes have been created yet.' });
     const openRaids = db.prepare("SELECT * FROM raids WHERE wipe_id=? AND status='open' ORDER BY created_at DESC LIMIT 15").all(wipe.id);
-    if (!openRaids.length) return i.editReply({ content: '✅ Não existem pedidos de reforço em aberto neste wipe.' });
+    if (!openRaids.length) return i.editReply({ content: '✅ There are no open reinforcements requests for this wipe.' });
     const lines = openRaids.map(raid => {
       const link = raid.channel_id && raid.message_id
         ? 'https://discord.com/channels/' + i.guildId + '/' + raid.channel_id + '/' + raid.message_id
         : '';
       const location = raid.district + ' ' + raid.settlement_no + ' · T' + raid.tier;
       return '• **' + raid.requester_username + '** — ' + location + ' — ' +
-        (raid.urgency === 'urgent' ? '🚨 Urgente' : 'Normal') + (link ? ' · [Abrir alerta](' + link + ')' : '');
+        (raid.urgency === 'urgent' ? '🚨 Urgent' : 'Normal') + (link ? ' · [Open alert](' + link + ')' : '');
     });
-    return i.editReply({ content: '**🚨 Pedidos em aberto — ' + wipe.title + '**\n' + lines.join('\n') });
+    return i.editReply({ content: '**🚨 Open raid requests — ' + wipe.title + '**\n' + lines.join('\n') });
   }
 
   if (cmd === 'raid-history') {
-    if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Apenas Líder/Officer podem consultar o histórico de raids.' });
+    if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Only Leaders and Officers can view raid history.' });
     const wipe = latestWipe() || latestAnyWipe();
-    if (!wipe) return i.reply({ ephemeral: true, content: 'Ainda não existem wipes.' });
+    if (!wipe) return i.reply({ ephemeral: true, content: 'No wipes have been created yet.' });
     const history = db.prepare(`SELECT r.*,
       (SELECT COUNT(*) FROM raid_responses rr WHERE rr.raid_id=r.id AND rr.response='helping') AS helpers
       FROM raids r WHERE r.wipe_id=? ORDER BY r.id DESC LIMIT 12`).all(wipe.id);
-    if (!history.length) return i.reply({ ephemeral: true, content: 'Ainda não há pedidos registados neste wipe.' });
+    if (!history.length) return i.reply({ ephemeral: true, content: 'There are no raid requests recorded for this wipe yet.' });
     const lines = history.map(r => {
       const link = r.channel_id && r.message_id
         ? 'https://discord.com/channels/' + i.guildId + '/' + r.channel_id + '/' + r.message_id
         : '';
       return '• #' + r.id + ' **' + r.requester_username + '** — ' + r.district + ' ' + r.settlement_no +
-        ' (T' + r.tier + ') — ' + (r.status === 'open' ? '🟠 Aberto' : '✅ Resolvido') +
-        ' — ' + r.helpers + ' reforços' + (link ? ' · [Ver](' + link + ')' : '');
+        ' (T' + r.tier + ') — ' + (r.status === 'open' ? '🟠 Open' : '✅ Resolved') +
+        ' — ' + r.helpers + ' responders' + (link ? ' · [View](' + link + ')' : '');
     });
-    return i.reply({ ephemeral: true, content: '**Histórico de raids — ' + wipe.title + '**\n' + lines.join('\n') });
+    return i.reply({ ephemeral: true, content: '**Raid history — ' + wipe.title + '**\n' + lines.join('\n') });
   }
 
   if (cmd === 'wipe-start') {
@@ -1254,30 +1349,49 @@ client.on(Events.InteractionCreate, async i => {
   try {
     if (i.isChatInputCommand()) return await handleCommand(i);
 
+    if (i.isButton() && i.customId === 'raid_request_help') {
+      if (!i.guild) return i.reply({ ephemeral: true, content: 'This button only works in the TDCC server.' });
+      await i.deferReply({ ephemeral: true });
+      const member = await i.guild.members.fetch(i.user.id);
+      if (!isTdccMember(member)) return i.editReply({ content: 'This emergency button is only available to TDCC members.' });
+      const wipe = latestWipe();
+      if (!wipe) return i.editReply({ content: 'There is no active wipe right now.' });
+      const details = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipe.id, i.user.id);
+      try {
+        const result = await createRaidAlert(i, wipe, details, 'urgent', '');
+        const base = details.district + ' ' + details.settlement_no + ' · Tier ' + details.tier;
+        return i.editReply({ content: '🚨 **Your emergency alert has been posted!**\\nBase: **' + base + '**\\n' +
+          (result.voiceChannel ? 'Voice call: <#' + result.voiceChannel.id + '>\\n' : 'No voice channel detected.\\n') +
+          'Track the responses here: ' + result.messageUrl });
+      } catch (error) {
+        return i.editReply({ content: error.message || 'Could not publish your raid alert.' });
+      }
+    }
+
     if (i.isButton()) {
       const raidMatch = i.customId.match(/^raid_(help|unavailable|resolve)_(\d+)$/);
       if (raidMatch) {
         const action = raidMatch[1];
         const raidId = Number(raidMatch[2]);
         const raid = getRaid(raidId);
-        if (!raid) return i.reply({ ephemeral: true, content: 'Este pedido de raid já não existe.' });
-        if (raid.status !== 'open') return i.reply({ ephemeral: true, content: 'Este pedido já foi encerrado.' });
+        if (!raid) return i.reply({ ephemeral: true, content: 'This raid request no longer exists.' });
+        if (raid.status !== 'open') return i.reply({ ephemeral: true, content: 'This raid request has already been resolved.' });
         await i.deferReply({ ephemeral: true });
 
         if (action === 'resolve') {
           const canResolve = raid.requester_id === i.user.id || await hasAnyRole(i, staffNames);
           if (!canResolve) {
-            return i.editReply({ content: 'Só quem pediu ajuda ou a staff pode encerrar este alerta.' });
+            return i.editReply({ content: 'Only the requester or TDCC staff can resolve this alert.' });
           }
           db.prepare("UPDATE raids SET status='resolved',resolved_at=?,resolved_by=? WHERE id=? AND status='open'")
             .run(new Date().toISOString(), i.user.id, raidId);
           await refreshRaidMessage(raidId);
-          return i.editReply({ content: '🏁 Alerta encerrado. Obrigado a todos os que responderam ao pedido.' });
+          return i.editReply({ content: '🏁 Alert resolved. Thank you to everyone who responded.' });
         }
 
         const member = await i.guild.members.fetch(i.user.id);
         if (!isTdccMember(member)) {
-          return i.editReply({ content: 'Só membros com tag TDCC podem responder aos pedidos de reforço.' });
+          return i.editReply({ content: 'Only TDCC members can respond to raid requests.' });
         }
         const response = action === 'help' ? 'helping' : 'unavailable';
         db.prepare(`INSERT INTO raid_responses(raid_id,user_id,username,response,updated_at)
@@ -1288,8 +1402,8 @@ client.on(Events.InteractionCreate, async i => {
         await refreshRaidMessage(raidId);
         return i.editReply({
           content: response === 'helping'
-            ? '🏃 Ficaste registado como reforço para ' + raid.requester_username + '.'
-            : 'Registámos que não consegues ajudar neste pedido.'
+            ? '🏃 You are registered as a responder for ' + raid.requester_username + '.'
+            : 'Your response has been recorded. You are unavailable for this request.'
         });
       }
     }
@@ -1391,7 +1505,9 @@ client.once(Events.ClientReady, async c => {
     await ensureGuildRoles();
     const guild = await client.guilds.fetch(DISCORD_GUILD_ID);
     await enforceInvitePolicy(guild);
+    await syncRaidResponseMembers(guild);
     await ensureTdccRooms(guild);
+    await ensureRaidPanel(guild);
     await refreshAllPanels();
   } catch (error) {
     console.error('Erro na configuração inicial TDCC:', error);
