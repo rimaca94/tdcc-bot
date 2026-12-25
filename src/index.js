@@ -1129,6 +1129,7 @@ async function revokeClanMembership(guild, userId, reviewerId, reason = 'TDCC me
   if (member) {
     const roleNames = new Set([
       clanMemberRoleName, '🐢 TDCC', 'Wipe Participant', 'Raid Response',
+      ...Object.keys(rankAliases),
       ...Object.values(rankAliases).flat(),
       ...countryRoleSpecs.flatMap(spec => [spec.name, ...spec.aliases]),
       ...Object.values(countryRoleAliases).flat()
@@ -1676,6 +1677,7 @@ async function handleCommand(i) {
       '• /raid — request reinforcements using your current-session server and base.\n' +
       '• /raid-optout and /raid-optin — mute or re-enable current-session emergency notifications.\n' +
       '• /raid-status and /raid-history — view current-session requests and raid history.\n' +
+      '• /tdcc-revoke @member — crown admins revoke membership; the person must submit a new application to return.\n' +
       '**Capacidade fixa: 50 confirmados; inscrições seguintes entram na lista de espera.**'
     });
   }
