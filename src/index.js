@@ -2146,6 +2146,7 @@ client.once(Events.ClientReady, async c => {
     }
     await syncRaidResponseMembers(guild);
     await ensureTdccRooms(guild);
+    await ensureClanApplicationInfrastructure(guild);
     await ensureRaidPanel(guild);
     await refreshAllPanels();
   } catch (error) {
