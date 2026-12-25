@@ -262,11 +262,12 @@ function statusEmbed(wipe) {
   const compact = person => {
     const name = String(person.username || 'Jogador').slice(0, 18);
     const server = String(person.server || '—').slice(0, 12);
-    const settlement = String(person.settlement || '—').slice(0, 16);
+    const settlement = String(person.settlement || '—').slice(0, 18);
+    const tier = person.tier ? ' · T' + person.tier : '';
     const coords = person.coord_x || person.coord_y
       ? ' (' + String(person.coord_x || '?').slice(0, 6) + ',' + String(person.coord_y || '?').slice(0, 6) + ')'
       : '';
-    return name + ' · ' + shortCountry(person.country) + ' · S:' + server + ' · ' + settlement + coords;
+    return name + ' · ' + shortCountry(person.country) + ' · S:' + server + ' · ' + settlement + tier + coords;
   };
   const fields = [];
   const appendGroups = (title, items, formatter, groupSize = 8) => {
@@ -289,6 +290,18 @@ function statusEmbed(wipe) {
     x => String(x.username).slice(0, 24) + (x.country ? ' · ' + shortCountry(x.country) : ''), 8);
   if (detailsOnly.length) appendGroups('📍 Dados de jogo sem disponibilidade (' + detailsOnly.length + ')',
     detailsOnly, compact, 8);
+  const recentMoves = db.prepare('SELECT * FROM settlement_history WHERE wipe_id=? ORDER BY id DESC LIMIT 6').all(wipe.id).reverse();
+  if (recentMoves.length) {
+    fields.push({
+      name: '📈 Progressão de settlements',
+      value: recentMoves.map(move => {
+        const from = move.from_district ? move.from_district + ' ' + move.from_number + ' (T' + move.from_tier + ')' : 'Não registado';
+        const to = move.to_district + ' ' + move.to_number + ' (T' + move.to_tier + ')';
+        return move.username + ': ' + from + ' → ' + to;
+      }).join('\\n').slice(0, 1024),
+      inline: false
+    });
+  }
   return new EmbedBuilder().setColor(wipe.status === 'open' ? 0x16A6B8 : 0x7F8C8D)
     .setTitle('🐢 TDCC — ' + wipe.title)
     .setDescription('**Período:** ' + formatDate(wipe.starts_at) + ' → ' + formatDate(wipe.ends_at) +
@@ -768,12 +781,15 @@ async function handleCommand(i) {
   }
   if (cmd === 'wipe-settlement') {
     const x = i.options.getNumber('x'), y = i.options.getNumber('y');
+    const district = i.options.getString('distrito');
+    const number = i.options.getInteger('numero');
     updateGameDetails(wipe.id, i.user.id, i.user.username, {
-      settlement: i.options.getString('nome'),
+      district, settlementNo: number,
       x: x === null ? null : String(x), y: y === null ? null : String(y)
     });
     await refreshPanel(wipe.id);
-    return i.reply({ ephemeral: true, content: 'Settlement e coordenadas atualizados.' });
+    const tier = districts.find(d => d.name === district)?.tier;
+    return i.reply({ ephemeral: true, content: '📍 Localização atualizada para **' + district + ' ' + number + '** · Tier ' + tier + '. O histórico de progressão foi guardado.' });
   }
   if (cmd === 'wipe-status') return i.reply({ embeds: [statusEmbed(wipe)] });
   if (cmd === 'wipe-list') {
@@ -809,10 +825,15 @@ client.on(Events.InteractionCreate, async i => {
           return i.reply({ ephemeral: true, content: 'Este painel pertence a um wipe que já não está aberto.' });
         }
         const modal = new ModalBuilder().setCustomId('tdcc_details_modal_' + wipe.id).setTitle('Os teus dados de jogo');
+        const saved = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipe.id, i.user.id);
         const server = new TextInputBuilder().setCustomId('server').setLabel('Servidor').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(100);
-        const settlement = new TextInputBuilder().setCustomId('settlement').setLabel('Settlement / localização').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(100);
+        const settlement = new TextInputBuilder().setCustomId('settlement').setLabel('Distrito + número (ex.: Highlands 45)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(100);
         const x = new TextInputBuilder().setCustomId('coord_x').setLabel('Coordenada X (opcional)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(30);
-        const y = new TextInputBuilder().setCustomId('coord_y').setLabel('Coordenada Y (opcional)').setRequired(false).setMaxLength(30);
+        const y = new TextInputBuilder().setCustomId('coord_y').setLabel('Coordenada Y (opcional)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(30);
+        if (saved?.server) server.setValue(saved.server);
+        if (saved?.settlement) settlement.setValue(saved.settlement);
+        if (saved?.coord_x) x.setValue(saved.coord_x);
+        if (saved?.coord_y) y.setValue(saved.coord_y);
         modal.addComponents(
           new ActionRowBuilder().addComponents(server),
           new ActionRowBuilder().addComponents(settlement),
