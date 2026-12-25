@@ -709,7 +709,7 @@ const dashboardServer = http.createServer(async (req, res) => {
       const username = existing?.username || existingDetails?.username || userId;
       const country = body.country === undefined ? (existing?.country || profile?.country || null) : (body.country || null);
       if (country && !countries.includes(country)) return json(res, 400, { error: 'País inválido.' });
-      const vote = body.vote;
+      const vote = body.vote === '' ? undefined : body.vote;
       if (vote !== undefined) {
         if (!['yes', 'maybe', 'no'].includes(vote)) return json(res, 400, { error: 'Estado de inscrição inválido.' });
         setVote(wipe.id, userId, username, vote, country);
@@ -723,9 +723,11 @@ const dashboardServer = http.createServer(async (req, res) => {
       const x = body.coordX === undefined ? existingDetails?.coord_x : String(body.coordX).slice(0, 30);
       const y = body.coordY === undefined ? existingDetails?.coord_y : String(body.coordY).slice(0, 30);
       const locationValues = {};
-      if (body.district !== undefined) {
-        locationValues.district = body.district || null;
-        locationValues.settlementNo = body.settlementNo === '' ? null : Number(body.settlementNo);
+      if (body.district && body.settlementNo !== undefined && body.settlementNo !== '') {
+        locationValues.district = body.district;
+        locationValues.settlementNo = Number(body.settlementNo);
+      } else if (body.district || (body.settlementNo !== undefined && body.settlementNo !== '')) {
+        return json(res, 400, { error: 'Seleciona um distrito e um número entre 1 e 51.' });
       } else if (body.settlement !== undefined && String(body.settlement).trim()) {
         locationValues.settlement = String(body.settlement).slice(0, 100);
       }
@@ -927,7 +929,9 @@ client.on(Events.InteractionCreate, async i => {
         server: value('server'), settlement: value('settlement'), x: value('coord_x'), y: value('coord_y')
       });
       await refreshPanel(wipe.id);
-      return i.reply({ ephemeral: true, content: 'Dados de servidor e settlement atualizados.' });
+      const current = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipe.id, i.user.id);
+      return i.reply({ ephemeral: true, content: 'Dados atualizados. ' +
+        (current?.settlement ? 'Localização atual: **' + current.settlement + '** · Tier ' + current.tier + '. O histórico de mudanças foi guardado.' : 'Podes atualizar a localização quando tiveres um settlement.') });
     }
   } catch (error) {
     console.error('Erro de interação:', error);
