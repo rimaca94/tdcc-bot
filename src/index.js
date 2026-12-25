@@ -168,6 +168,10 @@ const commands = [
   { name: 'tdcc-revoke', description: 'Revoke a TDCC member approval; they must apply again', options: [
     { name: 'member', description: 'Member whose TDCC approval should be revoked', type: 6, required: true }
   ]},
+  { name: 'server-next', description: 'Set the next TDCC game server (Leader/Officer)', options: [
+    { name: 'servidor', description: 'Number or name of the next server', type: 3, required: true, max_length: 100 }
+  ]},
+  { name: 'server-next-clear', description: 'Clear the next planned game server (Leader/Officer)' },
   { name: 'raid', description: 'Request reinforcements because your base is being raided', options: [
     { name: 'urgency', description: 'Priority of the request', type: 3, required: false, choices: [
       { name: '🚨 Urgent', value: 'urgent' }, { name: 'Normal', value: 'normal' }
@@ -1881,7 +1885,9 @@ async function handleCommand(i) {
       '• /wipe-server e /wipe-settlement — atualizam os teus dados de jogo.\n' +
       '• /wipe-status e /wipe-list — mostram vagas e lista de espera.\n' +
       '• /tdcc-dashboard — apresenta o link do painel privado.\n' +
-      '• /raid-session-start — Leaders/Officers start the current session by entering the server and the exact title or ID of the wipe being played.\n' +
+      '• /raid-session-start — Leaders/Officers start the current session, automatically updating #server-atual.\n' +
+      '• /server-next — define o próximo server; atualiza #proximo-server.\n' +
+      '• /server-next-clear — limpa a informação do próximo server.\n' +
       '• All Confirmed players (Yes, within the 50-player capacity) in that wipe automatically receive Conflict access. Waiting list, Maybe and No are not included.\n' +
       '• /raid-session-end — closes the current session and removes its access roles.\n' +
       '• /raid-session-location — save your current base for the active game session.\n' +
@@ -1907,6 +1913,23 @@ async function handleCommand(i) {
       return i.reply({ ephemeral: true, content: error.message });
     }
   }
+  if (cmd === 'server-next') {
+    if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Só Líder/Officer podem definir o próximo server.' });
+    const server = i.options.getString('servidor', true).trim().slice(0, 100);
+    if (!server) return i.reply({ ephemeral: true, content: 'Indica o número ou nome do próximo server.' });
+    const now = new Date().toISOString();
+    setBotSetting('next_game_server', server);
+    setBotSetting('next_game_server_updated_by', i.user.id);
+    setBotSetting('next_game_server_updated_at', now);
+    await refreshServerInfoPanels(i.guild);
+    return i.reply({ ephemeral: true, content: '⏭️ Próximo server atualizado para **' + server + '**. O painel em #proximo-server já foi atualizado.' });
+  }
+  if (cmd === 'server-next-clear') {
+    if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Só Líder/Officer podem limpar o próximo server.' });
+    db.prepare("DELETE FROM bot_settings WHERE key IN ('next_game_server','next_game_server_updated_by','next_game_server_updated_at')").run();
+    await refreshServerInfoPanels(i.guild);
+    return i.reply({ ephemeral: true, content: 'O próximo server foi limpo e o painel em #proximo-server foi atualizado.' });
+  }
 
   if (cmd === 'raid-session-start') {
     if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Only Leaders and Officers can start a game session.' });
@@ -1928,7 +1951,8 @@ async function handleCommand(i) {
     await syncRaidResponseMembers(i.guild);
     await ensureTdccRooms(i.guild);
     await ensureRaidPanel(i.guild);
-    return i.reply({ content: '🎮 **Current game session started.** Server: **' + server + '**\nSelected wipe: **' + selectedWipe.title + '**\n**' + imported + ' confirmed participants** automatically received Conflict access and Raid Response notifications (unless opted out). Future wipe registrations remain separate.' });
+    await refreshServerInfoPanels(i.guild);
+    return i.reply({ content: '🎮 **Current game session started.** Server: **' + server + '**\nSelected wipe: **' + selectedWipe.title + '**\n**' + imported + ' confirmed participants** automatically received Conflict access and Raid Response notifications (unless opted out). #server-atual was updated automatically; the next server remains separate.' });
   }
 
   if (cmd === 'raid-session-end') {
@@ -1943,7 +1967,8 @@ async function handleCommand(i) {
     await syncRaidResponseMembers(i.guild);
     await ensureTdccRooms(i.guild);
     await ensureRaidPanel(i.guild);
-    return i.reply({ content: '🏁 **Game session ended.** Server **' + session.server + '** is now closed. Wipe Participant and Raid Response roles have been removed from its participants, and any open alerts were closed.' });
+    await refreshServerInfoPanels(i.guild);
+    return i.reply({ content: '🏁 **Game session ended.** Server **' + session.server + '** is now closed. Wipe Participant and Raid Response roles have been removed from its participants, and any open alerts were closed. #server-atual now shows that no session is active.' });
   }
 
   if (cmd === 'raid-session-location') {
