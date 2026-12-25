@@ -248,6 +248,126 @@ function updateCountry(wipeId, userId, username, country) {
   if (country) upsertProfile(userId, username, country);
   else db.prepare('UPDATE profiles SET country=NULL,updated_at=CURRENT_TIMESTAMP WHERE user_id=?').run(userId);
 }
+
+function getRaid(raidId) {
+  return db.prepare('SELECT * FROM raids WHERE id=?').get(raidId);
+}
+function getRaidResponses(raidId) {
+  return db.prepare('SELECT * FROM raid_responses WHERE raid_id=? ORDER BY CASE response WHEN "helping" THEN 0 ELSE 1 END,updated_at').all(raidId);
+}
+function raidEmbed(raidId) {
+  const raid = getRaid(raidId);
+  if (!raid) throw new Error('Pedido de raid não encontrado.');
+  const responses = getRaidResponses(raidId);
+  const helpers = responses.filter(x => x.response === 'helping');
+  const unavailable = responses.filter(x => x.response === 'unavailable');
+  const names = rows => rows.length ? rows.slice(0, 15).map(x => '<@' + x.user_id + '>').join(', ') : '—';
+  const base = raid.district + ' ' + raid.settlement_no + ' · Tier ' + raid.tier;
+  const voice = raid.voice_channel_id ? '<#' + raid.voice_channel_id + '>' :
+    (raid.voice_channel_name || 'Sala de voz não identificada');
+  const coords = raid.coord_x || raid.coord_y
+    ? String(raid.coord_x || '?') + ', ' + String(raid.coord_y || '?')
+    : 'Não registadas';
+  return new EmbedBuilder()
+    .setColor(raid.status === 'open' ? (raid.urgency === 'urgent' ? 0xD94B55 : 0xD99B43) : 0x65727C)
+    .setTitle((raid.status === 'open' ? '🚨 RAID ALERT' : '🏁 RAID RESOLVIDO') + ' · ' + raid.requester_username)
+    .setDescription(
+      '**Wipe:** ' + raid.wipe_title +
+      '\n**Pedido:** A minha base está a ser raidada' +
+      '\n**Servidor:** ' + (raid.server || 'Não registado') +
+      '\n**Base:** **' + base + '**' +
+      '\n**Coordenadas:** ' + coords +
+      '\n**Call:** ' + voice +
+      '\n**Urgência:** ' + (raid.urgency === 'urgent' ? '🚨 Urgente' : 'Normal') +
+      (raid.details ? '\n**Informação adicional:** ' + raid.details : '') +
+      '\n**Pedido criado:** ' + formatDate(raid.created_at) +
+      (raid.status === 'open' ? '' : '\n**Resolvido:** ' + formatDate(raid.resolved_at))
+    )
+    .addFields(
+      { name: '🏃 Vão ajudar (' + helpers.length + ')', value: names(helpers), inline: false },
+      { name: '⛔ Não conseguem (' + unavailable.length + ')', value: names(unavailable), inline: false }
+    )
+    .setFooter({ text: 'TDCC · Raid Response · Pedido #' + raid.id });
+}
+function raidComponents(raidId, disabled = false) {
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('raid_help_' + raidId).setLabel('Vou ajudar').setEmoji('🏃').setStyle(ButtonStyle.Success).setDisabled(disabled),
+      new ButtonBuilder().setCustomId('raid_unavailable_' + raidId).setLabel('Não consigo').setEmoji('⛔').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
+      new ButtonBuilder().setCustomId('raid_resolve_' + raidId).setLabel('Resolvido').setEmoji('🏁').setStyle(ButtonStyle.Danger).setDisabled(disabled)
+    )
+  ];
+}
+async function refreshRaidMessage(raidId) {
+  const raid = getRaid(raidId);
+  if (!raid || !raid.channel_id || !raid.message_id) return;
+  try {
+    const channel = await client.channels.fetch(raid.channel_id);
+    if (!channel || !channel.isTextBased()) return;
+    const message = await channel.messages.fetch(raid.message_id);
+    await message.edit({
+      embeds: [raidEmbed(raidId)],
+      components: raidComponents(raidId, raid.status !== 'open')
+    });
+  } catch (error) {
+    console.warn('Não foi possível atualizar o alerta de raid #' + raidId + ': ' + error.message);
+  }
+}
+function isTdccMember(member) {
+  return Boolean(member && member.roles.cache.some(role => tdccRoomMembershipAliases.includes(role.name)));
+}
+async function createRaidAlert(interaction, wipe, details, urgency, note) {
+  const member = await interaction.guild.members.fetch(interaction.user.id);
+  if (!isTdccMember(member)) throw new Error('Este comando está reservado a membros com uma tag TDCC.');
+  const active = db.prepare("SELECT id,channel_id,message_id FROM raids WHERE wipe_id=? AND requester_id=? AND status='open' ORDER BY id DESC LIMIT 1")
+    .get(wipe.id, interaction.user.id);
+  if (active) {
+    const link = active.channel_id && active.message_id
+      ? ' https://discord.com/channels/' + interaction.guildId + '/' + active.channel_id + '/' + active.message_id
+      : '';
+    throw new Error('Já tens um pedido de reforços aberto (#' + active.id + '). Fecha-o antes de criar outro.' + link);
+  }
+  if (!details || !details.district || !details.settlement_no) {
+    throw new Error('Não tens uma base registada neste wipe. Atualiza primeiro a tua localização com /wipe-settlement.');
+  }
+  const alertChannel = interaction.guild.channels.cache.find(ch =>
+    ch.name === '🚨・raid-alertas' && ch.type === ChannelType.GuildText
+  );
+  if (!alertChannel) throw new Error('O canal #🚨-raid-alertas ainda não existe. Pede a um Officer para verificar a configuração das salas.');
+  const voiceChannel = member.voice?.channel || null;
+  const raidId = Number(db.prepare(\`INSERT INTO raids(
+    wipe_id,requester_id,requester_username,urgency,server,district,settlement_no,tier,
+    coord_x,coord_y,voice_channel_id,voice_channel_name,details,status,created_at
+  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'open',?)\`)
+    .run(
+      wipe.id, interaction.user.id, interaction.user.username, urgency,
+      details.server || null, details.district, details.settlement_no, details.tier,
+      details.coord_x || null, details.coord_y || null,
+      voiceChannel?.id || null, voiceChannel?.name || null,
+      note || null, new Date().toISOString()
+    ).lastInsertRowid);
+  try {
+    const responseRole = interaction.guild.roles.cache.find(role => role.name === 'Raid Response');
+    const content = (urgency === 'urgent' ? '🚨 **PEDIDO URGENTE DE REFORÇOS** ' : '🆘 **PEDIDO DE REFORÇOS** ') +
+      (responseRole ? '<@&' + responseRole.id + '> ' : '') +
+      '— <@' + interaction.user.id + '>';
+    const message = await alertChannel.send({
+      content,
+      embeds: [raidEmbed(raidId)],
+      components: raidComponents(raidId),
+      allowedMentions: {
+        roles: responseRole ? [responseRole.id] : [],
+        users: [interaction.user.id]
+      }
+    });
+    db.prepare('UPDATE raids SET channel_id=?,message_id=? WHERE id=?')
+      .run(alertChannel.id, message.id, raidId);
+    return { raidId, messageUrl: message.url, voiceChannel };
+  } catch (error) {
+    db.prepare('DELETE FROM raids WHERE id=?').run(raidId);
+    throw new Error('Não consegui publicar o alerta no Discord: ' + error.message);
+  }
+}
 function createWipe(title, startInput, durationDays, creatorId) {
   const start = startInput ? new Date(startInput) : new Date();
   const days = Number(durationDays || DEFAULT_DURATION_DAYS);
