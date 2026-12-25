@@ -304,8 +304,10 @@ async function ensureGuildRoles() {
   if (mistakenOgRole) {
     await mistakenOgRole.delete('Remover cargo OG duplicado criado pelo bot; a hierarquia usa TDCC origin');
     console.log('Cargo OG criado pelo bot removido.');
+  } else {
+    console.log('Cargo OG duplicado não existe; TDCC origin mantido como nível original.');
   }
-  if (!originRole) console.warn('TDCC origin ainda não encontrado pelo nome; o cargo OG foi removido conforme pedido, verificar nome exato do cargo original.');
+  if (!originRole) console.warn('TDCC origin ainda não encontrado pelo nome; verificar nome exato do cargo original.');
   for (const spec of countryRoleSpecs) {
     const role = await findRoleByNames(guild, [spec.name, ...spec.aliases]);
     if (!role) {
