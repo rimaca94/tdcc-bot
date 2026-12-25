@@ -1231,6 +1231,46 @@ client.on(Events.InteractionCreate, async i => {
     if (i.isChatInputCommand()) return await handleCommand(i);
 
     if (i.isButton()) {
+      const raidMatch = i.customId.match(/^raid_(help|unavailable|resolve)_(\d+)$/);
+      if (raidMatch) {
+        const action = raidMatch[1];
+        const raidId = Number(raidMatch[2]);
+        const raid = getRaid(raidId);
+        if (!raid) return i.reply({ ephemeral: true, content: 'Este pedido de raid já não existe.' });
+        if (raid.status !== 'open') return i.reply({ ephemeral: true, content: 'Este pedido já foi encerrado.' });
+
+        if (action === 'resolve') {
+          const canResolve = raid.requester_id === i.user.id || await hasAnyRole(i, staffNames);
+          if (!canResolve) {
+            return i.reply({ ephemeral: true, content: 'Só quem pediu ajuda ou a staff pode encerrar este alerta.' });
+          }
+          db.prepare("UPDATE raids SET status='resolved',resolved_at=?,resolved_by=? WHERE id=? AND status='open'")
+            .run(new Date().toISOString(), i.user.id, raidId);
+          await refreshRaidMessage(raidId);
+          return i.reply({ ephemeral: true, content: '🏁 Alerta encerrado. Obrigado a todos os que responderam ao pedido.' });
+        }
+
+        const member = await i.guild.members.fetch(i.user.id);
+        if (!isTdccMember(member)) {
+          return i.reply({ ephemeral: true, content: 'Só membros com tag TDCC podem responder aos pedidos de reforço.' });
+        }
+        const response = action === 'help' ? 'helping' : 'unavailable';
+        db.prepare(\`INSERT INTO raid_responses(raid_id,user_id,username,response,updated_at)
+          VALUES(?,?,?,?,?)
+          ON CONFLICT(raid_id,user_id) DO UPDATE SET username=excluded.username,
+          response=excluded.response,updated_at=excluded.updated_at\`)
+          .run(raidId, i.user.id, i.user.username, response, new Date().toISOString());
+        await refreshRaidMessage(raidId);
+        return i.reply({
+          ephemeral: true,
+          content: response === 'helping'
+            ? '🏃 Ficaste registado como reforço para ' + raid.requester_username + '.'
+            : 'Registámos que não consegues ajudar neste pedido.'
+        });
+      }
+    }
+
+    if (i.isButton()) {
       const detailMatch = i.customId.match(/^tdcc_details_(\d+)$/);
       if (detailMatch) {
         const wipe = getWipe(Number(detailMatch[1]));
