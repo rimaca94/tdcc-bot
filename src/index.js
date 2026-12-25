@@ -801,9 +801,7 @@ const tdccRoomPlan = [
   {
     category: 'GESTÃO INTERNA',
     kind: 'staff-notices',
-    channels: [
-      { name: '🏅・promoções', type: ChannelType.GuildText }
-    ]
+    channels: []
   }
 ];
 async function ensureTdccRooms(guild) {
@@ -815,8 +813,14 @@ async function ensureTdccRooms(guild) {
   await guild.roles.fetch();
   await guild.channels.fetch();
 
+  for (const obsolete of guild.channels.cache.filter(ch => ch.name === '🏅・promoções').values()) {
+    await obsolete.delete('Remove the obsolete promotions channel from TDCC');
+    console.log('Removed obsolete channel 🏅・promoções.');
+  }
+
   const everyone = guild.roles.everyone;
   const wipeParticipantRole = guild.roles.cache.find(role => role.name === 'Wipe Participant') || null;
+  const ogRole = guild.roles.cache.find(role => (rankAliases['🏆 TDCC origin'] || ['TDCC origin']).includes(role.name)) || null;
   const botRoles = me.roles.cache.filter(role => role.id !== everyone.id);
   const botRoleIds = new Set(botRoles.map(role => role.id));
   const memberRoles = [];
@@ -860,9 +864,14 @@ async function ensureTdccRooms(guild) {
     }, 'Bloquear visibilidade e ligação de membros sem tag TDCC');
 
     const isConflictGroup = group.category.toLowerCase() === 'conflict';
+    const isInternalGroup = group.category.toLowerCase() === 'gestão interna';
     const categoryAccessRoles = new Map([
-      ...(isConflictGroup ? (wipeParticipantRole ? [wipeParticipantRole] : []) : memberRoles),
-      ...staffRoles.values()
+      ...(isConflictGroup
+        ? (wipeParticipantRole ? [wipeParticipantRole] : [])
+        : isInternalGroup
+          ? (ogRole ? [ogRole] : [])
+          : memberRoles),
+      ...(isInternalGroup ? [] : [...staffRoles.values()])
     ].map(role => [role.id, role]));
     for (const role of categoryAccessRoles.values()) {
       const isStaff = staffRoleIds.has(role.id);
@@ -947,7 +956,8 @@ async function ensureTdccRooms(guild) {
   console.log('Salas TDCC configuradas. Categorias criadas: ' + createdCategories +
     '; canais criados: ' + createdChannels + '; canais reorganizados: ' + movedChannels +
     '; canais sincronizados com a categoria: ' + syncedChannels +
-    '; tags gerais: ' + memberRoles.length + '; acesso Conflict: ' + (wipeParticipantRole ? 'Wipe Participant' : 'indisponível') + '.');
+    '; tags gerais: ' + memberRoles.length + '; acesso Conflict: ' + (wipeParticipantRole ? 'Wipe Participant' : 'indisponível') +
+    '; acesso GESTÃO INTERNA: ' + (ogRole ? ogRole.name : 'OG role not found') + '.');
 }
 async function enforceInvitePolicy(guild) {
   const me = await guild.members.fetchMe();
