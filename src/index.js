@@ -376,14 +376,6 @@ async function refreshRaidMessage(raidId) {
 function isTdccMember(member) {
   return Boolean(member && member.roles.cache.some(role => tdccRoomMembershipAliases.includes(role.name)));
 }
-function isRaidSessionParticipant(sessionId, userId) {
-  if (!sessionId || !userId) return false;
-  return Boolean(db.prepare('SELECT 1 FROM raid_session_members WHERE session_id=? AND user_id=?').get(sessionId, userId));
-}
-function getRaidSessionMember(sessionId, userId) {
-  if (!sessionId || !userId) return null;
-  return db.prepare('SELECT * FROM raid_session_members WHERE session_id=? AND user_id=?').get(sessionId, userId) || null;
-}
 function hasRaidOptedOut(userId) {
   return db.prepare('SELECT opted_out FROM raid_preferences WHERE user_id=?').get(userId)?.opted_out === 1;
 }
