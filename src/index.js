@@ -1184,10 +1184,11 @@ async function logNewGuildMember(member) {
   if (member.user?.bot) return;
   const pendingRole = member.guild.roles.cache.find(role => role.name === 'TDCC Pending');
   const recruitRole = member.guild.roles.cache.find(role => (rankAliases['🐣 Recruta'] || ['🐣 Recruta', 'Recruta']).includes(role.name));
+  const tdccRole = member.guild.roles.cache.find(role => role.name === clanMemberRoleName || role.name === '🐢 TDCC');
   const existing = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(member.id);
   const alreadyApproved = existing?.status === 'approved';
-  if (alreadyApproved && recruitRole) {
-    await member.roles.add(recruitRole, 'Restore TDCC membership for a previously approved returning member');
+  if (alreadyApproved && recruitRole && tdccRole) {
+    await member.roles.add([tdccRole, recruitRole], 'Restore TDCC and Recruit roles for a previously approved returning member');
     if (pendingRole && member.roles.cache.has(pendingRole.id)) await member.roles.remove(pendingRole, 'Previously approved TDCC member rejoined');
     if (existing.country && existing.country !== 'Other') {
       const knownCountry = applicationCountries.some(item => item.value === existing.country && item.value !== 'Other');
@@ -1200,8 +1201,6 @@ async function logNewGuildMember(member) {
         if (countryRole && !member.roles.cache.has(countryRole.id)) await member.roles.add(countryRole, 'Restore approved custom TDCC country tag');
       }
     }
-    const languageRole = await ensureApplicationLanguageRole(member.guild, existing.language);
-    if (languageRole && !member.roles.cache.has(languageRole.id)) await member.roles.add(languageRole, 'Restore approved TDCC language tag');
   } else if (pendingRole && !member.roles.cache.has(pendingRole.id)) {
     await member.roles.add(pendingRole, 'Restrict new members to the TDCC application form until approved');
   }
@@ -1864,7 +1863,7 @@ client.on(Events.InteractionCreate, async i => {
           db.prepare('UPDATE country_role_requests SET message_id=? WHERE id=?').run(countryMessage.id, request.id);
         }
       }
-      return i.editReply({ content: '✅ Your TDCC application has been submitted. Preferred language: **' + language + '**. A crown admin will review your application in #chegadas.' + (selectedCountry === 'Other' ? ' Your request for a new country role is also waiting for admin approval.' : '') });
+      return i.editReply({ content: '✅ Your TDCC application has been submitted. A crown admin will review it in #chegadas.' + (selectedCountry === 'Other' ? ' Your request for a new country role is also waiting for admin approval.' : '') });
     }
 
     if (i.isButton() && /^tdcc_application_(approve|reject)_\d+$/.test(i.customId)) {
@@ -1883,8 +1882,9 @@ client.on(Events.InteractionCreate, async i => {
       if (action === 'approve') {
         if (!applicant) return i.editReply({ content: 'The applicant is no longer in the Discord server.' });
         const recruitRole = await findRoleByNames(i.guild, rankAliases['🐣 Recruta'] || ['🐣 Recruta', 'Recruta']);
-        if (!recruitRole) return i.editReply({ content: 'The TDCC Recruit role could not be found. Ask an Officer to check role setup.' });
-        await applicant.roles.add(recruitRole, 'TDCC clan application approved by ' + reviewer.user.tag);
+        const tdccRole = await findRoleByNames(i.guild, [clanMemberRoleName, '🐢 TDCC']);
+        if (!recruitRole || !tdccRole) return i.editReply({ content: 'The TDCC or Recruit role could not be found. Ask an Officer to check role setup.' });
+        await applicant.roles.add([tdccRole, recruitRole], 'TDCC clan application approved by ' + reviewer.user.tag);
         const pending = i.guild.roles.cache.find(role => role.name === 'TDCC Pending');
         if (pending && applicant.roles.cache.has(pending.id)) await applicant.roles.remove(pending, 'TDCC clan application approved');
         const predefinedCountry = applicationCountries.some(item => item.value === application.country && item.value !== 'Other');
@@ -1895,20 +1895,18 @@ client.on(Events.InteractionCreate, async i => {
           if (approvedRequest?.role_id) countryRole = i.guild.roles.cache.get(approvedRequest.role_id) || null;
         }
         if (countryRole) await applicant.roles.add(countryRole, 'Country tag selected in approved TDCC application');
-        const languageRole = await ensureApplicationLanguageRole(i.guild, application.language);
-        if (languageRole) await applicant.roles.add(languageRole, 'Preferred language selected in approved TDCC application');
         db.prepare(`INSERT INTO profiles(user_id,username,country,updated_at) VALUES(?,?,?,CURRENT_TIMESTAMP)
           ON CONFLICT(user_id) DO UPDATE SET username=excluded.username,country=excluded.country,updated_at=CURRENT_TIMESTAMP`)
-          .run(applicantId, application.game_username, application.country);
+          .run(applicantId, application.rob_run_id || application.game_username, application.country);
         db.prepare("UPDATE clan_applications SET status='approved',reviewed_at=?,reviewed_by=? WHERE user_id=?")
           .run(new Date().toISOString(), i.user.id, applicantId);
         const updated = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(applicantId);
         const reviewMessage = await arrivals.messages.fetch(application.application_message_id).catch(() => null);
         if (reviewMessage) await reviewMessage.edit({ embeds: [clanApplicationReviewEmbed(updated, 'approved', reviewer.user.tag)], components: [] });
         const arrival = application.arrival_message_id ? await arrivals.messages.fetch(application.arrival_message_id).catch(() => null) : null;
-        if (arrival) await arrival.edit({ embeds: [new EmbedBuilder().setColor(0x2ECC71).setTitle('✅ New member approved').setDescription('**Member:** <@' + applicantId + '>\\n**Approved by:** ' + reviewer.user.tag + '\\n**Country:** ' + countryLabel(application.country) + '\\n**Language:** ' + (application.language || 'Not provided'))] });
-        await applicant.send({ embeds: [new EmbedBuilder().setColor(0x2ECC71).setTitle('Welcome to Turma do Casco! 🐢').setDescription('Your application has been accepted. You have received the **🐣 Recruta** role and access to the TDCC member areas.\\nPreferred language: **' + (application.language || 'Not provided') + '**.')] }).catch(() => {});
-        return i.editReply({ content: '✅ ' + applicant.user.tag + ' has been accepted. Recruit, country and language tags have been assigned where approved.' });
+        if (arrival) await arrival.edit({ embeds: [new EmbedBuilder().setColor(0x2ECC71).setTitle('✅ New member approved').setDescription('**Member:** <@' + applicantId + '>\\n**Approved by:** ' + reviewer.user.tag + '\\n**RoB Run ID:** ' + (application.rob_run_id || application.game_username || 'Not provided') + '\\n**Country:** ' + countryLabel(application.country))] });
+        await applicant.send({ embeds: [new EmbedBuilder().setColor(0x2ECC71).setTitle('Welcome to Turma do Casco! 🐢').setDescription('Your application has been accepted. You have received the **TDCC** and **🐣 Recruta** roles, plus your country tag where approved. You now have access to the TDCC member areas.')] }).catch(() => {});
+        return i.editReply({ content: '✅ ' + applicant.user.tag + ' has been accepted. TDCC, Recruit and country tags have been assigned where approved.' });
       }
       db.prepare("UPDATE clan_applications SET status='rejected',reviewed_at=?,reviewed_by=? WHERE user_id=?")
         .run(new Date().toISOString(), i.user.id, applicantId);
