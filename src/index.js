@@ -189,9 +189,9 @@ function formatDate(value) {
 }
 function statusEmbed(wipe) {
   const entries = roster(wipe.id), stats = statsFor(wipe.id);
-  const detailsOnly = db.prepare(\`SELECT g.* FROM game_details g
+  const detailsOnly = db.prepare(`SELECT g.* FROM game_details g
     LEFT JOIN votes v ON v.wipe_id=g.wipe_id AND v.user_id=g.user_id
-    WHERE g.wipe_id=? AND v.user_id IS NULL ORDER BY g.updated_at DESC\`).all(wipe.id);
+    WHERE g.wipe_id=? AND v.user_id IS NULL ORDER BY g.updated_at DESC`).all(wipe.id);
   const shortCountry = value => ({ Portugal: 'PT', Polónia: 'PL', Suíça: 'CH', Suécia: 'SE', Espanha: 'ES' }[value] || '—');
   const compact = person => {
     const name = String(person.username || 'Jogador').slice(0, 18);
