@@ -1076,7 +1076,7 @@ async function ensureTdccRooms(guild) {
     '; categoria OG: ' + (ogCategory && ogRole ? 'secured for ' + ogRole.name : 'not found') + '.');
 }
 function normalizeChannelName(value) {
-  return String(value || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase();
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 function isCrownAdmin(member) {
   if (!member) return false;
@@ -1822,7 +1822,7 @@ client.on(Events.InteractionCreate, async i => {
       const value = id => i.fields.getTextInputValue(id).trim();
       const gameUsername = value('game_username');
       const selectedCountry = i.fields.getStringSelectValues('country')[0];
-      const otherCountryName = value('other_country').replace(/[\\r\\n]+/g, ' ').trim().slice(0, 80);
+      const otherCountryName = value('other_country').replace(/[\r\n]+/g, ' ').trim().slice(0, 80);
       const language = i.fields.getStringSelectValues('language')[0];
       const aboutYou = value('about_you');
       if (!applicationCountries.some(item => item.value === selectedCountry)) return i.editReply({ content: 'Please select a valid country.' });
@@ -1865,14 +1865,14 @@ client.on(Events.InteractionCreate, async i => {
       return i.editReply({ content: '✅ Your TDCC application has been submitted. Preferred language: **' + language + '**. A crown admin will review your application in #chegadas.' + (selectedCountry === 'Other' ? ' Your request for a new country role is also waiting for admin approval.' : '') });
     }
 
-    if (i.isButton() && /^tdcc_application_(approve|reject)_\\d+$/.test(i.customId)) {
+    if (i.isButton() && /^tdcc_application_(approve|reject)_\d+$/.test(i.customId)) {
       if (!i.guild) return i.reply({ ephemeral: true, content: 'This action is only available in the TDCC server.' });
       const reviewer = await i.guild.members.fetch(i.user.id);
       if (!isCrownAdmin(reviewer)) return i.reply({ ephemeral: true, content: 'Only a crown admin or server Administrator can review applications.' });
       const { arrivals } = getClanApplicationChannels(i.guild);
       if (!arrivals || i.channelId !== arrivals.id) return i.reply({ ephemeral: true, content: 'Applications can only be reviewed in the private arrivals channel.' });
       await i.deferReply({ ephemeral: true });
-      const match = i.customId.match(/^tdcc_application_(approve|reject)_(\\d+)$/);
+      const match = i.customId.match(/^tdcc_application_(approve|reject)_(\d+)$/);
       const action = match[1];
       const applicantId = match[2];
       const application = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(applicantId);
@@ -1917,21 +1917,21 @@ client.on(Events.InteractionCreate, async i => {
       return i.editReply({ content: '❌ Application declined. The applicant remains restricted to the application channel.' });
     }
 
-    if (i.isButton() && /^tdcc_country_(approve|reject)_\\d+$/.test(i.customId)) {
+    if (i.isButton() && /^tdcc_country_(approve|reject)_\d+$/.test(i.customId)) {
       if (!i.guild) return i.reply({ ephemeral: true, content: 'This action is only available in the TDCC server.' });
       const reviewer = await i.guild.members.fetch(i.user.id);
       if (!isCrownAdmin(reviewer)) return i.reply({ ephemeral: true, content: 'Only a crown admin or server Administrator can review country-role requests.' });
       const { arrivals } = getClanApplicationChannels(i.guild);
       if (!arrivals || i.channelId !== arrivals.id) return i.reply({ ephemeral: true, content: 'Country roles can only be reviewed in the private arrivals channel.' });
       await i.deferReply({ ephemeral: true });
-      const match = i.customId.match(/^tdcc_country_(approve|reject)_(\\d+)$/);
+      const match = i.customId.match(/^tdcc_country_(approve|reject)_(\d+)$/);
       const action = match[1];
       const requestId = Number(match[2]);
       const request = db.prepare('SELECT * FROM country_role_requests WHERE id=?').get(requestId);
       if (!request || request.status !== 'pending') return i.editReply({ content: 'This country-role request has already been reviewed.' });
       let role = null;
       if (action === 'approve') {
-        const cleanCountry = request.country_name.replace(/[@\\n\\r]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 70);
+        const cleanCountry = request.country_name.replace(/[@\n\r]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70);
         if (cleanCountry.length < 2) return i.editReply({ content: 'The country name is not valid.' });
         const roleName = '🌍 ' + cleanCountry;
         role = i.guild.roles.cache.find(item => item.name.toLowerCase() === roleName.toLowerCase()) ||
