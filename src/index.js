@@ -478,8 +478,14 @@ async function syncRaidResponseMembers(guild) {
     '; Raid Response added/removed: ' + alertsAdded + '/' + alertsRemoved + '; failed: ' + failed + '.');
 }
 client.on(Events.GuildMemberAdd, async member => {
-  try { await syncRaidResponseUser(member.id, member.guild); }
-  catch (error) { console.warn('Current wipe role rejoin sync failed: ' + error.message); }
+  try {
+    await logNewGuildMember(member);
+    await syncRaidResponseUser(member.id, member.guild).catch(error =>
+      console.warn('Current session notification role sync for new member failed: ' + error.message)
+    );
+  } catch (error) {
+    console.error('Could not process new TDCC Discord member ' + member.user.tag + ': ' + error.message);
+  }
 });
 async function createRaidAlert(interaction, session, details, urgency, note) {
   const activeSession = getActiveRaidSession();
@@ -1039,6 +1045,25 @@ function clanApplicationPanelEmbed() {
     )
     .setFooter({ text: 'TDCC · Clan recruitment' });
 }
+function clanApplicationReviewEmbed(application, status = 'pending', reviewer = null) {
+  const title = status === 'approved' ? '✅ TDCC application approved'
+    : status === 'rejected' ? '❌ TDCC application declined'
+    : '📨 New TDCC clan application';
+  const color = status === 'approved' ? 0x2ECC71 : status === 'rejected' ? 0xE74C3C : 0xD99B43;
+  const embed = new EmbedBuilder()
+    .setColor(color)
+    .setTitle(title)
+    .setDescription('**Applicant:** <@' + application.user_id + '> (' + application.discord_username + ')\\n**Discord ID:** `' + application.user_id + '`')
+    .addFields(
+      { name: 'Rob Run username', value: application.game_username || '—', inline: true },
+      { name: 'Game / clan experience', value: application.experience || '—', inline: false },
+      { name: 'Why TDCC?', value: application.motivation || '—', inline: false },
+      { name: 'Availability / timezone', value: application.availability || 'Not provided', inline: false }
+    )
+    .setFooter({ text: status === 'pending' ? 'TDCC · Waiting for a crown admin decision' : 'TDCC · Reviewed by ' + (reviewer || 'admin') });
+  return embed;
+}
+
 async function ensureClanApplicationInfrastructure(guild) {
   await guild.roles.fetch();
   await guild.channels.fetch();
