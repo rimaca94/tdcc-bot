@@ -349,7 +349,22 @@ function secureEqual(a, b) {
   const aa = Buffer.from(String(a)), bb = Buffer.from(String(b));
   return aa.length === bb.length && crypto.timingSafeEqual(aa, bb);
 }
-const sessions = new Map();
+function makeSessionToken() {
+  const expires = Date.now() + 12 * 60 * 60 * 1000;
+  const signature = crypto.createHmac('sha256', DASHBOARD_PASSWORD)
+    .update('tdcc-dashboard:' + expires).digest('hex');
+  return expires + '.' + signature;
+}
+function isValidSessionToken(token) {
+  if (!DASHBOARD_PASSWORD || !token) return false;
+  const parts = String(token).split('.');
+  if (parts.length !== 2 || !/^\d+$/.test(parts[0])) return false;
+  const expires = Number(parts[0]);
+  if (!Number.isSafeInteger(expires) || expires <= Date.now()) return false;
+  const expected = crypto.createHmac('sha256', DASHBOARD_PASSWORD)
+    .update('tdcc-dashboard:' + expires).digest('hex');
+  return secureEqual(parts[1], expected);
+}
 const loginAttempts = new Map();
 function statePayload() {
   const wipe = latestWipe() || latestAnyWipe();
@@ -397,26 +412,20 @@ const dashboardServer = http.createServer(async (req, res) => {
         return json(res, 401, { error: 'Palavra-passe incorreta.' });
       }
       loginAttempts.delete(ip);
-      const token = crypto.randomBytes(32).toString('hex');
-      sessions.set(token, { expires: Date.now() + 12 * 60 * 60 * 1000 });
+      const token = makeSessionToken();
       return json(res, 200, { ok: true }, { 'set-cookie': 'tdcc_session=' + token + '; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=43200' });
     } catch (error) {
       return json(res, 400, { error: error.message });
     }
   }
   if (path === '/api/logout' && req.method === 'POST') {
-    const token = parseCookies(req).tdcc_session;
-    if (token) sessions.delete(token);
     return json(res, 200, { ok: true }, { 'set-cookie': 'tdcc_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0' });
   }
 
   const token = parseCookies(req).tdcc_session;
-  const session = token && sessions.get(token);
-  if (!session || session.expires < Date.now()) {
-    if (token) sessions.delete(token);
-    return json(res, 401, { error: 'Sessão terminada.' });
+  if (!isValidSessionToken(token)) {
+    return json(res, 401, { error: 'Sessão terminada. Volta a iniciar sessão.' });
   }
-  session.expires = Date.now() + 12 * 60 * 60 * 1000;
   try {
     if (path === '/api/state' && req.method === 'GET') return json(res, 200, statePayload());
 
