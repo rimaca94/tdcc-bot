@@ -406,13 +406,13 @@ async function invalidateFormerDiscordMembers(guild) {
     members = await guild.members.fetch();
   } catch (error) {
     console.error('Could not verify existing Discord membership before access sync; fresh-entry enforcement remains active for future joins: ' + error.message);
-    return 0;
+    return null;
   }
   const former = db.prepare("SELECT user_id FROM clan_applications WHERE status!='left_server'").all()
     .filter(row => !members.has(row.user_id));
   if (!former.length) {
     console.log('Former-member approval reconciliation complete: no departed applicants found.');
-    return 0;
+    return members;
   }
   const activeSession = getActiveRaidSession();
   const update = db.prepare("UPDATE clan_applications SET status='left_server',application_message_id=NULL WHERE user_id=?");
@@ -426,7 +426,7 @@ async function invalidateFormerDiscordMembers(guild) {
     }
   })();
   console.log('Former-member approval reconciliation complete: ' + former.length + ' absent user(s) now require a fresh TDCC application.');
-  return former.length;
+  return members;
 }
 function hasApprovedClanAccess(member) {
   if (!member || member.user?.bot) return false;
@@ -511,10 +511,15 @@ async function syncRaidResponseUser(userId, guild = null) {
   await syncWipeParticipantForMember(member, null, sessionId);
   await syncRaidResponseForMember(member, null, sessionId);
 }
-async function syncRaidResponseMembers(guild) {
-  let members;
-  try { members = await guild.members.fetch(); }
-  catch (error) { console.error('Could not fetch guild members for current wipe access sync: ' + error.message); return; }
+async function syncRaidResponseMembers(guild, providedMembers = undefined) {
+  let members = providedMembers;
+  if (providedMembers === undefined) {
+    try { members = await guild.members.fetch(); }
+    catch (error) { console.error('Could not fetch guild members for current wipe access sync: ' + error.message); return; }
+  } else if (!providedMembers) {
+    console.warn('Current wipe access sync skipped because the startup member list could not be fetched.');
+    return;
+  }
   const participantRole = guild.roles.cache.find(x => x.name === 'Wipe Participant');
   const raidRole = guild.roles.cache.find(x => x.name === 'Raid Response');
   if (!participantRole || !raidRole) { console.error('Wipe Participant or Raid Response role not found; current wipe sync skipped.'); return; }
@@ -2334,7 +2339,7 @@ client.once(Events.ClientReady, async c => {
       for (const raid of legacyOpenRaids) await refreshRaidMessage(raid.id);
       console.log('Closed legacy raid alerts not linked to a current game session: ' + legacyOpenRaids.length + '.');
     }
-    await invalidateFormerDiscordMembers(guild);
+    const guildMembers = await invalidateFormerDiscordMembers(guild);
     const currentSession = getActiveRaidSession();
     if (currentSession && !currentSession.wipe_id) {
       db.prepare("UPDATE raid_sessions SET status='ended',ended_at=? WHERE id=? AND status='active'")
@@ -2343,7 +2348,7 @@ client.once(Events.ClientReady, async c => {
     } else if (currentSession?.wipe_id) {
       syncRaidSessionMembersFromWipe(currentSession.id, currentSession.wipe_id);
     }
-    await syncRaidResponseMembers(guild);
+    await syncRaidResponseMembers(guild, guildMembers);
     await ensureTdccRooms(guild);
     await ensureClanApplicationInfrastructure(guild);
     await ensureRaidPanel(guild);
