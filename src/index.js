@@ -811,6 +811,17 @@ async function ensureGuildRoles() {
     });
     console.log('Cargo TDCC Pending criado.');
   }
+  const obsoleteLanguageRoles = [
+    '🗣️ English', '🗣️ Português', '🗣️ Español', '🗣️ Français',
+    '🗣️ Polski', '🗣️ Deutsch', '🗣️ Svenska', '🗣️ Italiano'
+  ];
+  for (const roleName of obsoleteLanguageRoles) {
+    const obsoleteRole = guild.roles.cache.find(role => role.name === roleName);
+    if (obsoleteRole) {
+      await obsoleteRole.delete('Remove unnecessary language-selection roles from TDCC');
+      console.log('Removed unnecessary language role: ' + roleName);
+    }
+  }
   console.log('Cargos TDCC sincronizados. Portugal PT, España ES, France FR e TDCC origin preservados.');
 }
 
