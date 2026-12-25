@@ -1509,7 +1509,7 @@ client.once(Events.ClientReady, async c => {
     await ensureGuildRoles();
     const guild = await client.guilds.fetch(DISCORD_GUILD_ID);
     await enforceInvitePolicy(guild);
-    await syncRaidResponseMembers(guild);
+    // Bulk member subscription sync is run after the Server Members Intent is enabled.
     await ensureTdccRooms(guild);
     await ensureRaidPanel(guild);
     await refreshAllPanels();
