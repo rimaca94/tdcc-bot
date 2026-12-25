@@ -88,6 +88,10 @@ db.exec([
   'CREATE TABLE IF NOT EXISTS settlement_history (id INTEGER PRIMARY KEY AUTOINCREMENT, wipe_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, from_district TEXT, from_number INTEGER, from_tier INTEGER, to_district TEXT NOT NULL, to_number INTEGER NOT NULL, to_tier INTEGER NOT NULL, changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, source TEXT NOT NULL DEFAULT "discord", FOREIGN KEY(wipe_id) REFERENCES wipes(id))',
   'CREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
   "CREATE TABLE IF NOT EXISTS raids (id INTEGER PRIMARY KEY AUTOINCREMENT, wipe_id INTEGER NOT NULL, requester_id TEXT NOT NULL, requester_username TEXT NOT NULL, urgency TEXT NOT NULL DEFAULT 'urgent', server TEXT, district TEXT NOT NULL, settlement_no INTEGER NOT NULL, tier INTEGER NOT NULL, coord_x TEXT, coord_y TEXT, voice_channel_id TEXT, voice_channel_name TEXT, details TEXT, channel_id TEXT, message_id TEXT, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, resolved_at TEXT, resolved_by TEXT, FOREIGN KEY(wipe_id) REFERENCES wipes(id))",
+  'CREATE TABLE IF NOT EXISTS raid_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, server TEXT NOT NULL, started_by TEXT NOT NULL, started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, ended_at TEXT, status TEXT NOT NULL DEFAULT "active")',
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_raid_sessions_single_active ON raid_sessions(status) WHERE status='active'",
+  'CREATE TABLE IF NOT EXISTS raid_session_members (session_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, district TEXT, settlement_no INTEGER, tier INTEGER, coord_x TEXT, coord_y TEXT, joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(session_id,user_id), FOREIGN KEY(session_id) REFERENCES raid_sessions(id) ON DELETE CASCADE)',
+  'CREATE INDEX IF NOT EXISTS idx_raid_session_members_user ON raid_session_members(user_id)',
   'CREATE INDEX IF NOT EXISTS idx_raids_wipe_status ON raids(wipe_id,status)',
   'CREATE INDEX IF NOT EXISTS idx_raids_requester_status ON raids(requester_id,status)',
   "CREATE TABLE IF NOT EXISTS raid_responses (raid_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, response TEXT NOT NULL CHECK(response IN ('helping','unavailable')), updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(raid_id,user_id), FOREIGN KEY(raid_id) REFERENCES raids(id) ON DELETE CASCADE)",
@@ -101,6 +105,7 @@ db.exec([
 ensureColumn('game_details', 'district', 'TEXT');
 ensureColumn('game_details', 'settlement_no', 'INTEGER');
 ensureColumn('game_details', 'tier', 'INTEGER');
+ensureColumn('raids', 'session_id', 'INTEGER');
 db.prepare("SELECT * FROM game_details WHERE settlement IS NOT NULL AND district IS NULL").all().forEach(row => {
   try {
     const parsed = normalizeSettlement(row.settlement);
@@ -144,10 +149,20 @@ const commands = [
     ]},
     { name: 'details', description: 'Additional information for the responders', type: 3, required: false, max_length: 200 }
   ]},
-  { name: 'raid-status', description: 'View open raid alerts for this wipe' },
-  { name: 'raid-optin', description: 'Re-enable Raid Response notifications' },
+  { name: 'raid-status', description: 'View open raid alerts for the current game session' },
+  { name: 'raid-optin', description: 'Re-enable Raid Response notifications for this game session' },
   { name: 'raid-optout', description: 'Stop receiving Raid Response notifications' },
   { name: 'raid-history', description: 'View recent raid requests (staff only)' },
+  { name: 'raid-session-start', description: 'Start a current game session (Leader/Officer)', options: [
+    { name: 'server', description: 'Current game server number or name', type: 3, required: true, max_length: 100 }
+  ]},
+  { name: 'raid-session-end', description: 'End the current game session (Leader/Officer)' },
+  { name: 'raid-session-location', description: 'Set your base location for the current game session', options: [
+    { name: 'district', description: 'Current district', type: 3, required: true, choices: districts.map(x => ({ name: x.name + ' · Tier ' + x.tier, value: x.name })) },
+    { name: 'settlement', description: 'Settlement number (1–51)', type: 4, required: true, min_value: 1, max_value: 51 },
+    { name: 'x', description: 'Coordinate X (optional)', type: 10, required: false },
+    { name: 'y', description: 'Coordinate Y (optional)', type: 10, required: false }
+  ]},
   { name: 'tdcc-help', description: 'Ajuda do TDCC Bot' }
 ];
 
