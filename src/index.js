@@ -298,7 +298,7 @@ function statusEmbed(wipe) {
         const from = move.from_district ? move.from_district + ' ' + move.from_number + ' (T' + move.from_tier + ')' : 'Não registado';
         const to = move.to_district + ' ' + move.to_number + ' (T' + move.to_tier + ')';
         return move.username + ': ' + from + ' → ' + to;
-      }).join('\\n').slice(0, 1024),
+      }).join('\n').slice(0, 1024),
       inline: false
     });
   }
