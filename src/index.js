@@ -376,8 +376,64 @@ async function refreshRaidMessage(raidId) {
 function isTdccMember(member) {
   return Boolean(member && member.roles.cache.some(role => tdccRoomMembershipAliases.includes(role.name)));
 }
+function isRaidSessionParticipant(sessionId, userId) {
+  if (!sessionId || !userId) return false;
+  return Boolean(db.prepare('SELECT 1 FROM raid_session_members WHERE session_id=? AND user_id=?').get(sessionId, userId));
+}
+function getRaidSessionMember(sessionId, userId) {
+  if (!sessionId || !userId) return null;
+  return db.prepare('SELECT * FROM raid_session_members WHERE session_id=? AND user_id=?').get(sessionId, userId) || null;
+}
 function hasRaidOptedOut(userId) {
   return db.prepare('SELECT opted_out FROM raid_preferences WHERE user_id=?').get(userId)?.opted_out === 1;
+}
+function syncRaidSessionMembersFromWipe(sessionId, wipeId) {
+  const wipe = getWipe(wipeId);
+  if (!wipe) throw new Error('The selected wipe does not exist.');
+  const confirmed = roster(wipeId).filter(person => person.state === 'confirmed');
+  const upsert = db.prepare(`INSERT INTO raid_session_members(session_id,user_id,username,district,settlement_no,tier,coord_x,coord_y)
+    VALUES(?,?,?,?,?,?,?,?)
+    ON CONFLICT(session_id,user_id) DO UPDATE SET username=excluded.username,
+      district=COALESCE(excluded.district,raid_session_members.district),
+      settlement_no=COALESCE(excluded.settlement_no,raid_session_members.settlement_no),
+      tier=COALESCE(excluded.tier,raid_session_members.tier),
+      coord_x=COALESCE(excluded.coord_x,raid_session_members.coord_x),
+      coord_y=COALESCE(excluded.coord_y,raid_session_members.coord_y)`);
+  db.transaction(() => {
+    const keep = new Set(confirmed.map(person => person.user_id));
+    for (const person of confirmed) {
+      upsert.run(sessionId, person.user_id, person.username, person.district || null,
+        person.settlement_no || null, person.tier || null, person.coord_x || null, person.coord_y || null);
+    }
+    for (const existing of db.prepare('SELECT user_id FROM raid_session_members WHERE session_id=?').all(sessionId)) {
+      if (!keep.has(existing.user_id)) db.prepare('DELETE FROM raid_session_members WHERE session_id=? AND user_id=?').run(sessionId, existing.user_id);
+    }
+  })();
+  return confirmed.length;
+}
+async function syncWipeMembershipToSession(guild, wipeId) {
+  const session = getActiveRaidSession();
+  if (!session || Number(session.wipe_id) !== Number(wipeId)) return false;
+  syncRaidSessionMembersFromWipe(session.id, wipeId);
+  await syncRaidResponseMembers(guild);
+  await ensureRaidPanel(guild);
+  return true;
+}
+async function syncWipeParticipantForMember(member, role = null, sessionId = getActiveRaidSession()?.id || null) {
+  if (!member || member.user?.bot) return;
+  const participantRole = role || member.guild.roles.cache.find(x => x.name === 'Wipe Participant');
+  if (!participantRole) return;
+  const shouldHaveRole = Boolean(sessionId && isRaidSessionParticipant(sessionId, member.id));
+  const hasRole = member.roles.cache.has(participantRole.id);
+  if (shouldHaveRole && !hasRole) {
+    await member.roles.add(participantRole, 'Confirmed participant in the wipe selected for the current game session');
+    return 'added';
+  }
+  if (!shouldHaveRole && hasRole) {
+    await member.roles.remove(participantRole, 'No longer a confirmed participant in the current game session wipe');
+    return 'removed';
+  }
+  return 'unchanged';
 }
 async function syncRaidResponseForMember(member, raidRole = null, sessionId = getActiveRaidSession()?.id || null) {
   if (!member || member.user?.bot) return;
@@ -386,7 +442,7 @@ async function syncRaidResponseForMember(member, raidRole = null, sessionId = ge
   const shouldSubscribe = Boolean(sessionId && isRaidSessionParticipant(sessionId, member.id) && !hasRaidOptedOut(member.id));
   const hasRole = member.roles.cache.has(role.id);
   if (shouldSubscribe && !hasRole) {
-    await member.roles.add(role, 'Automatic subscription for the current TDCC game session');
+    await member.roles.add(role, 'Automatic Raid Response subscription for the current game session');
     return 'added';
   }
   if (!shouldSubscribe && hasRole) {
@@ -398,34 +454,39 @@ async function syncRaidResponseForMember(member, raidRole = null, sessionId = ge
 async function syncRaidResponseUser(userId, guild = null) {
   const targetGuild = guild || await client.guilds.fetch(DISCORD_GUILD_ID);
   const member = await targetGuild.members.fetch(userId);
-  return syncRaidResponseForMember(member);
+  const sessionId = getActiveRaidSession()?.id || null;
+  await syncWipeParticipantForMember(member, null, sessionId);
+  await syncRaidResponseForMember(member, null, sessionId);
 }
 async function syncRaidResponseMembers(guild) {
   let members;
   try { members = await guild.members.fetch(); }
-  catch (error) { console.error('Could not fetch guild members for current-session Raid Response sync: ' + error.message); return; }
-  const role = guild.roles.cache.find(x => x.name === 'Raid Response');
-  if (!role) { console.error('Raid Response role not found; current-session sync skipped.'); return; }
+  catch (error) { console.error('Could not fetch guild members for current wipe access sync: ' + error.message); return; }
+  const participantRole = guild.roles.cache.find(x => x.name === 'Wipe Participant');
+  const raidRole = guild.roles.cache.find(x => x.name === 'Raid Response');
+  if (!participantRole || !raidRole) { console.error('Wipe Participant or Raid Response role not found; current wipe sync skipped.'); return; }
   const session = getActiveRaidSession();
-  let eligible = 0, added = 0, alreadySubscribed = 0, removed = 0, failed = 0;
+  let eligible = 0, accessAdded = 0, accessRemoved = 0, alertsAdded = 0, alertsRemoved = 0, failed = 0;
   for (const member of members.values()) {
     if (member.user?.bot) continue;
     const participant = Boolean(session && isRaidSessionParticipant(session.id, member.id));
-    const alreadyHasRole = member.roles.cache.has(role.id);
     if (participant) eligible++;
-    if (!participant && !alreadyHasRole) continue;
     try {
-      const result = await syncRaidResponseForMember(member, role, session?.id || null);
-      if (result === 'added') added++;
-      else if (result === 'removed') removed++;
-      else if (participant) alreadySubscribed++;
-    } catch (error) { failed++; console.warn('Could not sync Raid Response for ' + member.user.tag + ': ' + error.message); }
+      const accessResult = await syncWipeParticipantForMember(member, participantRole, session?.id || null);
+      const alertResult = await syncRaidResponseForMember(member, raidRole, session?.id || null);
+      if (accessResult === 'added') accessAdded++;
+      if (accessResult === 'removed') accessRemoved++;
+      if (alertResult === 'added') alertsAdded++;
+      if (alertResult === 'removed') alertsRemoved++;
+    } catch (error) { failed++; console.warn('Could not sync current wipe roles for ' + member.user.tag + ': ' + error.message); }
   }
-  console.log('Raid Response current-session sync complete. Session: ' + (session ? '#' + session.id + ' on ' + session.server : 'none') + '; registered players: ' + eligible + '; added: ' + added + '; already subscribed: ' + alreadySubscribed + '; removed: ' + removed + '; failed: ' + failed + '.');
+  console.log('Current wipe access sync complete. Session: ' + (session ? '#' + session.id + ' / wipe #' + session.wipe_id + ' / server ' + session.server : 'none') +
+    '; confirmed participants: ' + eligible + '; Wipe Participant added/removed: ' + accessAdded + '/' + accessRemoved +
+    '; Raid Response added/removed: ' + alertsAdded + '/' + alertsRemoved + '; failed: ' + failed + '.');
 }
 client.on(Events.GuildMemberAdd, async member => {
-  try { await syncRaidResponseForMember(member); }
-  catch (error) { console.warn('Raid Response rejoin sync failed: ' + error.message); }
+  try { await syncRaidResponseUser(member.id, member.guild); }
+  catch (error) { console.warn('Current wipe role rejoin sync failed: ' + error.message); }
 });
 async function createRaidAlert(interaction, session, details, urgency, note) {
   const activeSession = getActiveRaidSession();
