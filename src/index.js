@@ -1126,11 +1126,167 @@ async function ensureTdccRooms(guild) {
     console.log('Categoria TDCC "' + group.category + '" configurada com ' + group.channels.length + ' salas.');
   }
 
+  await ensureServerInfoChannels(guild, memberRoles, staffRoles, botRoles);
+  const communityAccessChanges = await configureCommunityChannelAccess(guild, memberRoles, staffRoles, botRoles);
+
   console.log('Salas TDCC configuradas. Categorias criadas: ' + createdCategories +
     '; canais criados: ' + createdChannels + '; canais reorganizados: ' + movedChannels +
     '; canais sincronizados com a categoria: ' + syncedChannels +
     '; tags gerais: ' + memberRoles.length + '; acesso Conflict: ' + (wipeParticipantRole ? 'Wipe Participant' : 'indisponível') +
-    '; categoria OG: ' + (ogCategory && ogRole ? 'secured for ' + ogRole.name : 'not found') + '.');
+    '; categoria OG: ' + (ogCategory && ogRole ? 'secured for ' + ogRole.name : 'not found') +
+    '; canais gerais abertos a membros TDCC: ' + communityAccessChanges + '.');
+}
+function getBotSetting(key) {
+  return db.prepare('SELECT value FROM bot_settings WHERE key=?').get(key)?.value || null;
+}
+function setBotSetting(key, value) {
+  db.prepare("INSERT INTO bot_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP")
+    .run(key, String(value));
+}
+function serverInfoEmbed(kind) {
+  if (kind === 'current') {
+    const session = getActiveRaidSession();
+    if (!session) {
+      return new EmbedBuilder().setColor(0x65727C).setTitle('🟢 SERVER ATUAL')
+        .setDescription('**Não existe um server atual ativo.**\\nA Líder/Officer deve iniciar a sessão com `/raid-session-start`.')
+        .setFooter({ text: 'TDCC · Informação atualizada automaticamente' });
+    }
+    return new EmbedBuilder().setColor(0x16A6B8).setTitle('🟢 SERVER ATUAL')
+      .setDescription('**Server:** `' + session.server + '`\\n**Wipe:** ' + (session.wipe_title || ('#' + session.wipe_id)) +
+        '\\n**Iniciado em:** ' + formatRaidDate(session.started_at) +
+        '\\n**Definido por:** <@' + session.started_by + '>')
+      .setFooter({ text: 'TDCC · Atualizado automaticamente quando a sessão atual é iniciada ou terminada' });
+  }
+  const nextServer = getBotSetting('next_game_server');
+  const updatedAt = getBotSetting('next_game_server_updated_at');
+  const updatedBy = getBotSetting('next_game_server_updated_by');
+  return new EmbedBuilder().setColor(nextServer ? 0xD99B43 : 0x65727C).setTitle('⏭️ PRÓXIMO SERVER')
+    .setDescription(nextServer
+      ? '**Próximo server previsto:** `' + nextServer + '`\\n**Atualizado em:** ' + (updatedAt ? formatRaidDate(updatedAt) : '—') +
+        (updatedBy ? '\\n**Definido por:** <@' + updatedBy + '>' : '')
+      : '**Ainda não foi definido um próximo server.**\\nUm Líder/Officer pode atualizá-lo com `/server-next`.')
+    .setFooter({ text: 'TDCC · Informação atualizada automaticamente' });
+}
+async function upsertServerInfoMessage(channel, messageSettingKey, embed) {
+  let message = null;
+  const savedId = getBotSetting(messageSettingKey);
+  if (savedId) message = await channel.messages.fetch(savedId).catch(() => null);
+  if (!message) {
+    const recent = await channel.messages.fetch({ limit: 30 }).catch(() => null);
+    message = recent?.find(item => item.author.id === client.user.id &&
+      item.embeds.some(existing => ['🟢 SERVER ATUAL', '⏭️ PRÓXIMO SERVER'].includes(existing.title))) || null;
+  }
+  if (message) await message.edit({ embeds: [embed], components: [] });
+  else message = await channel.send({ embeds: [embed] });
+  setBotSetting(messageSettingKey, message.id);
+  if (!message.pinned) await message.pin('Keep TDCC server information visible and up to date').catch(() => {});
+  return message;
+}
+async function ensureServerInfoChannels(guild, memberRoles, staffRoles, botRoles) {
+  const clean = value => normalizeChannelName(value).replace(/[^a-z0-9]/g, '');
+  const categories = guild.channels.cache.filter(ch => ch.type === ChannelType.GuildCategory);
+  let category = categories.find(ch => ['servidores', 'servers', 'serveratual'].includes(clean(ch.name)));
+  if (!category) {
+    category = await guild.channels.create({ name: '🎮・SERVIDORES', type: ChannelType.GuildCategory, reason: 'Separar a informação do server atual e do próximo server' });
+  } else if (clean(category.name) !== 'servidores') {
+    await category.setName('🎮・SERVIDORES', 'Organizar os canais de server atual e próximo server');
+  }
+  await category.permissionOverwrites.set([], 'Configurar acesso aos canais informativos de servidores TDCC');
+  await category.permissionOverwrites.edit(guild.roles.everyone, { ViewChannel: false, SendMessages: false },
+    'Ocultar informação dos servidores a utilizadores sem tag TDCC');
+  for (const role of [...memberRoles, ...staffRoles]) {
+    await category.permissionOverwrites.edit(role, { ViewChannel: true, ReadMessageHistory: true, SendMessages: false },
+      'Permitir leitura da informação de servidores a membros TDCC');
+  }
+  for (const role of botRoles.values()) {
+    await category.permissionOverwrites.edit(role, { ViewChannel: true, ReadMessageHistory: true, SendMessages: true, ManageMessages: true },
+      'Permitir ao bot publicar e atualizar a informação de servidores');
+  }
+  const findTextChannel = aliases => guild.channels.cache.find(ch =>
+    ch.type === ChannelType.GuildText && aliases.includes(clean(ch.name))
+  );
+  let current = findTextChannel(['serveratual', 'servidoratual', 'currentserver']);
+  let next = findTextChannel(['proximoserver', 'proximoservidor', 'serverproximo', 'nextserver']);
+  if (!current) current = await guild.channels.create({
+    name: '🟢・server-atual', type: ChannelType.GuildText, parent: category.id,
+    reason: 'Canal persistente com a informação do server atual'
+  });
+  if (!next) next = await guild.channels.create({
+    name: '⏭️・proximo-server', type: ChannelType.GuildText, parent: category.id,
+    reason: 'Canal persistente com a informação do próximo server'
+  });
+  for (const [channel, kind, key] of [
+    [current, 'current', 'server_current_panel_message_id'],
+    [next, 'next', 'server_next_panel_message_id']
+  ]) {
+    if (channel.parentId !== category.id) await channel.setParent(category.id, {
+      lockPermissions: false, reason: 'Separar o painel do server atual do painel do próximo server'
+    });
+    await channel.permissionOverwrites.set([], 'Aplicar permissões específicas aos painéis de servidores');
+    await channel.permissionOverwrites.edit(guild.roles.everyone, { ViewChannel: false, SendMessages: false },
+      'Ocultar canais de servidores a utilizadores sem tag TDCC');
+    for (const role of [...memberRoles, ...staffRoles]) {
+      await channel.permissionOverwrites.edit(role, { ViewChannel: true, ReadMessageHistory: true, SendMessages: false },
+        'Permitir aos membros TDCC consultar a informação dos servidores');
+    }
+    for (const role of botRoles.values()) {
+      await channel.permissionOverwrites.edit(role, { ViewChannel: true, ReadMessageHistory: true, SendMessages: true, ManageMessages: true },
+        'Permitir ao bot publicar/atualizar os painéis de servidores');
+    }
+    await upsertServerInfoMessage(channel, key, serverInfoEmbed(kind));
+  }
+  console.log('Server info channels ready: current=' + current.name + ', next=' + next.name + '.');
+}
+async function refreshServerInfoPanels(guild) {
+  const clean = value => normalizeChannelName(value).replace(/[^a-z0-9]/g, '');
+  const current = guild.channels.cache.find(ch => ch.type === ChannelType.GuildText && ['serveratual', 'servidoratual', 'currentserver'].includes(clean(ch.name)));
+  const next = guild.channels.cache.find(ch => ch.type === ChannelType.GuildText && ['proximoserver', 'proximoservidor', 'serverproximo', 'nextserver'].includes(clean(ch.name)));
+  if (current) await upsertServerInfoMessage(current, 'server_current_panel_message_id', serverInfoEmbed('current'));
+  if (next) await upsertServerInfoMessage(next, 'server_next_panel_message_id', serverInfoEmbed('next'));
+}
+async function configureCommunityChannelAccess(guild, memberRoles, staffRoles, botRoles) {
+  const clean = value => normalizeChannelName(value).replace(/[^a-z0-9]/g, '');
+  const directAliases = new Set([
+    'chatgeral', 'chatgeneral', 'generalchat', 'geral',
+    'instagram', 'fights', 'fight'
+  ]);
+  const categoryAliases = new Set(['chatgeral', 'chatgeneral', 'geral', 'instagram', 'fights']);
+  const targets = new Set();
+  for (const ch of guild.channels.cache.values()) {
+    if (ch.type === ChannelType.GuildCategory && categoryAliases.has(clean(ch.name))) {
+      targets.add(ch.id);
+      for (const child of guild.channels.cache.filter(item => item.parentId === ch.id).values()) targets.add(child.id);
+    } else if (ch.type !== ChannelType.GuildCategory && directAliases.has(clean(ch.name))) {
+      targets.add(ch.id);
+    }
+  }
+  let changed = 0;
+  for (const id of targets) {
+    const channel = guild.channels.cache.get(id);
+    if (!channel || !channel.permissionOverwrites) continue;
+    await channel.permissionOverwrites.set([], 'Abrir canais gerais a todos os membros com tag TDCC');
+    await channel.permissionOverwrites.edit(guild.roles.everyone, {
+      ViewChannel: false, SendMessages: false, Connect: false
+    }, 'Ocultar canais gerais a quem não tenha tag TDCC');
+    for (const role of [...memberRoles, ...staffRoles]) {
+      const permissions = { ViewChannel: true, ReadMessageHistory: true };
+      if (channel.type === ChannelType.GuildVoice || channel.type === ChannelType.GuildStageVoice) {
+        permissions.Connect = true; permissions.Speak = true; permissions.UseVAD = true; permissions.Stream = true;
+      } else {
+        permissions.SendMessages = true; permissions.AttachFiles = true; permissions.EmbedLinks = true;
+      }
+      await channel.permissionOverwrites.edit(role, permissions,
+        'Permitir a todos os membros com tag TDCC participar neste canal');
+    }
+    for (const role of botRoles.values()) {
+      await channel.permissionOverwrites.edit(role, {
+        ViewChannel: true, ReadMessageHistory: true, SendMessages: true,
+        ManageMessages: true, Connect: true, Speak: true, UseVAD: true, Stream: true
+      }, 'Permitir ao bot gerir canais gerais TDCC');
+    }
+    changed++;
+  }
+  return changed;
 }
 function normalizeChannelName(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
