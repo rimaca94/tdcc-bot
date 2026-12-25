@@ -126,6 +126,8 @@ ensureColumn('raid_sessions', 'wipe_id', 'INTEGER');
 ensureColumn('clan_applications', 'country', 'TEXT');
 ensureColumn('clan_applications', 'language', 'TEXT');
 ensureColumn('clan_applications', 'rob_run_id', 'TEXT');
+ensureColumn('clan_applications', 'left_at', 'TEXT');
+ensureColumn('clan_applications', 'leave_message_id', 'TEXT');
 db.prepare("SELECT * FROM game_details WHERE settlement IS NOT NULL AND district IS NULL").all().forEach(row => {
   try {
     const parsed = normalizeSettlement(row.settlement);
@@ -503,6 +505,13 @@ client.on(Events.GuildMemberAdd, async member => {
     );
   } catch (error) {
     console.error('Could not process new TDCC Discord member ' + member.user.tag + ': ' + error.message);
+  }
+});
+client.on(Events.GuildMemberRemove, async member => {
+  try {
+    await logDepartingGuildMember(member);
+  } catch (error) {
+    console.error('Could not log departing TDCC Discord member ' + (member.user?.tag || member.id) + ': ' + error.message);
   }
 });
 async function createRaidAlert(interaction, session, details, urgency, note) {
@@ -1227,9 +1236,33 @@ async function logNewGuildMember(member) {
   db.prepare(`INSERT INTO clan_applications(user_id,discord_username,status,joined_at,arrival_message_id)
     VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET discord_username=excluded.discord_username,
     status=CASE WHEN clan_applications.status='approved' THEN 'approved' ELSE 'awaiting_form' END,
-    joined_at=excluded.joined_at,arrival_message_id=excluded.arrival_message_id,application_message_id=NULL`)
+    joined_at=excluded.joined_at,arrival_message_id=excluded.arrival_message_id,application_message_id=NULL,left_at=NULL,leave_message_id=NULL`)
     .run(member.id, member.user.tag, alreadyApproved ? 'approved' : 'awaiting_form', now, message.id);
   console.log('New member logged in arrivals: ' + member.user.tag + '; approved returning member: ' + alreadyApproved + '.');
+}
+async function logDepartingGuildMember(member) {
+  if (member.user?.bot) return;
+  const { arrivals } = getClanApplicationChannels(member.guild);
+  if (!arrivals) { console.error('Departing member left but the private arrivals channel was not found.'); return; }
+  const application = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(member.id);
+  const statusLabels = {
+    approved: 'Accepted TDCC member',
+    pending: 'Application submitted · awaiting review',
+    rejected: 'Application previously declined',
+    awaiting_form: 'Joined but did not submit an application'
+  };
+  const status = application ? (statusLabels[application.status] || application.status) : 'No application record';
+  const leftAt = new Date().toISOString();
+  const embed = new EmbedBuilder()
+    .setColor(0xE74C3C)
+    .setTitle('🚪 Discord member left')
+    .setDescription('**Member:** ' + (member.user?.tag || member.id) + '\\n**User ID:** `' + member.id + '`\\n**Left:** ' + formatRaidDate(leftAt) + '\\n**Recruitment status:** ' + status)
+    .setFooter({ text: 'TDCC · Arrivals · Departure log' });
+  const message = await arrivals.send({ embeds: [embed] });
+  if (application) {
+    db.prepare('UPDATE clan_applications SET left_at=?,leave_message_id=? WHERE user_id=?').run(leftAt, message.id, member.id);
+  }
+  console.log('Member departure logged in arrivals: ' + (member.user?.tag || member.id) + '; recruitment status: ' + status + '.');
 }
 async function applyPendingGateToNewChannel(channel) {
   if (!channel.guild || !channel.permissionOverwrites) return;
