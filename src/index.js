@@ -110,7 +110,7 @@ db.prepare("SELECT * FROM game_details WHERE settlement IS NOT NULL AND district
 });
 
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildInvites, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMembers] });
+const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildInvites, GatewayIntentBits.GuildVoiceStates] });
 const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
 const commands = [
   { name: 'wipe-start', description: 'Criar um wipe de 7 dias por defeito (apenas Líder)', options: [
@@ -281,8 +281,8 @@ function raidEmbed(raidId) {
       '\n**Voice call:** ' + voice +
       '\n**Urgency:** ' + (raid.urgency === 'urgent' ? '🚨 Urgent' : 'Normal') +
       (raid.details ? '\n**Additional information:** ' + raid.details : '') +
-      '\n**Created:** ' + formatDate(raid.created_at) +
-      (raid.status === 'open' ? '' : '\n**Resolved:** ' + formatDate(raid.resolved_at))
+      '\n**Created:** ' + formatRaidDate(raid.created_at) +
+      (raid.status === 'open' ? '' : '\n**Resolved:** ' + formatRaidDate(raid.resolved_at))
     )
     .addFields(
       { name: '🏃 Responding (' + helpers.length + ')', value: names(helpers), inline: false },
@@ -413,22 +413,22 @@ client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
 });
 async function createRaidAlert(interaction, wipe, details, urgency, note) {
   const member = await interaction.guild.members.fetch(interaction.user.id);
-  if (!isTdccMember(member)) throw new Error('Este comando está reservado a membros com uma tag TDCC.');
+  if (!isTdccMember(member)) throw new Error('This command is only available to TDCC members.');
   const active = db.prepare("SELECT id,channel_id,message_id FROM raids WHERE wipe_id=? AND requester_id=? AND status='open' ORDER BY id DESC LIMIT 1")
     .get(wipe.id, interaction.user.id);
   if (active) {
     const link = active.channel_id && active.message_id
       ? ' https://discord.com/channels/' + interaction.guildId + '/' + active.channel_id + '/' + active.message_id
       : '';
-    throw new Error('Já tens um pedido de reforços aberto (#' + active.id + '). Fecha-o antes de criar outro.' + link);
+    throw new Error('You already have an open reinforcements request (#' + active.id + '). Resolve it before creating another.' + link);
   }
   if (!details || !details.district || !details.settlement_no) {
-    throw new Error('Não tens uma base registada neste wipe. Atualiza primeiro a tua localização com /wipe-settlement.');
+    throw new Error('You do not have a base registered for this wipe. Set your location first with /wipe-settlement.');
   }
   const alertChannel = interaction.guild.channels.cache.find(ch =>
     ch.name === '🚨・raid-alertas' && ch.type === ChannelType.GuildText
   );
-  if (!alertChannel) throw new Error('O canal #🚨-raid-alertas ainda não existe. Pede a um Officer para verificar a configuração das salas.');
+  if (!alertChannel) throw new Error('The #🚨-raid-alertas channel does not exist. Please ask an Officer to check the channel setup.');
   const voiceChannel = member.voice?.channel || null;
   const raidId = Number(db.prepare(`INSERT INTO raids(
     wipe_id,requester_id,requester_username,urgency,server,district,settlement_no,tier,
@@ -479,6 +479,10 @@ function createWipe(title, startInput, durationDays, creatorId) {
 }
 function formatDate(value) {
   try { return new Date(value).toLocaleString('pt-PT', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Lisbon' }); }
+  catch { return value; }
+}
+function formatRaidDate(value) {
+  try { return new Date(value).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Lisbon' }); }
   catch { return value; }
 }
 function statusEmbed(wipe) {
@@ -1202,9 +1206,9 @@ async function handleCommand(i) {
   }
 
   if (cmd === 'raid') {
-    if (!i.guild) return i.reply({ ephemeral: true, content: 'Este comando só funciona no servidor TDCC.' });
+    if (!i.guild) return i.reply({ ephemeral: true, content: 'This command only works in the TDCC server.' });
     const wipe = latestWipe();
-    if (!wipe) return i.reply({ ephemeral: true, content: 'Não existe um wipe aberto neste momento.' });
+    if (!wipe) return i.reply({ ephemeral: true, content: 'There is no active wipe right now.' });
     const details = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipe.id, i.user.id);
     const urgency = i.options.getString('urgency') || 'urgent';
     const note = i.options.getString('details') || '';
@@ -1360,7 +1364,7 @@ client.on(Events.InteractionCreate, async i => {
       try {
         const result = await createRaidAlert(i, wipe, details, 'urgent', '');
         const base = details.district + ' ' + details.settlement_no + ' · Tier ' + details.tier;
-        return i.editReply({ content: '🚨 **Your emergency alert has been posted!**\\nBase: **' + base + '**\\n' +
+        return i.editReply({ content: '🚨 **Your emergency alert has been posted!**\nBase: **' + base + '**\n' +
           (result.voiceChannel ? 'Voice call: <#' + result.voiceChannel.id + '>\\n' : 'No voice channel detected.\\n') +
           'Track the responses here: ' + result.messageUrl });
       } catch (error) {
