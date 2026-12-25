@@ -250,7 +250,7 @@ function updateCountry(wipeId, userId, username, country) {
 }
 
 function getRaid(raidId) {
-  return db.prepare('SELECT * FROM raids WHERE id=?').get(raidId);
+  return db.prepare('SELECT r.*,w.title AS wipe_title FROM raids r LEFT JOIN wipes w ON w.id=r.wipe_id WHERE r.id=?').get(raidId);
 }
 function getRaidResponses(raidId) {
   return db.prepare('SELECT * FROM raid_responses WHERE raid_id=? ORDER BY CASE response WHEN "helping" THEN 0 ELSE 1 END,updated_at').all(raidId);
@@ -591,7 +591,6 @@ function isInviteAllowedMember(member) {
 
 const tdccRoomMembershipAliases = [
   ...Object.values(rankAliases).flat(),
-  'Raid Response',
   'Portugal PT', 'Portugal', 'España ES', 'Espanha', 'France FR',
   '🇵🇱 Polónia', 'Polónia', '🇨🇭 Suíça', 'Suíça', '🇸🇪 Suécia', 'Suécia'
 ];
