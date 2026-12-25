@@ -19,7 +19,29 @@ const OFFICER_ROLE = process.env.OFFICER_ROLE_NAME || 'Officer';
 const CAPACITY = 50;
 const DEFAULT_DURATION_DAYS = 7;
 
-const countries = ['Portugal', 'Polónia', 'Suíça', 'Suécia', 'Espanha'];
+const countries = ['Portugal', 'Espanha', 'França', 'Polónia', 'Suíça', 'Suécia'];
+const applicationCountries = [
+  { label: 'Portugal', value: 'Portugal', emoji: '🇵🇹' },
+  { label: 'Spain', value: 'Espanha', emoji: '🇪🇸' },
+  { label: 'France', value: 'França', emoji: '🇫🇷' },
+  { label: 'Poland', value: 'Polónia', emoji: '🇵🇱' },
+  { label: 'Switzerland', value: 'Suíça', emoji: '🇨🇭' },
+  { label: 'Sweden', value: 'Suécia', emoji: '🇸🇪' },
+  { label: 'Other', value: 'Other', emoji: '🌍' }
+];
+const applicationLanguages = [
+  { label: 'English', value: 'English', emoji: '🇬🇧' },
+  { label: 'Português', value: 'Português', emoji: '🇵🇹' },
+  { label: 'Español', value: 'Español', emoji: '🇪🇸' },
+  { label: 'Français', value: 'Français', emoji: '🇫🇷' },
+  { label: 'Polski', value: 'Polski', emoji: '🇵🇱' },
+  { label: 'Deutsch', value: 'Deutsch', emoji: '🇩🇪' },
+  { label: 'Svenska', value: 'Svenska', emoji: '🇸🇪' }
+];
+const languageRoleNames = {
+  English: '🗣️ English', Português: '🗣️ Português', Español: '🗣️ Español',
+  Français: '🗣️ Français', Polski: '🗣️ Polski', Deutsch: '🗣️ Deutsch', Svenska: '🗣️ Svenska'
+};
 const districts = [
   { name: 'Rustvale', tier: 1 }, { name: 'Fairfield', tier: 1 },
   { name: 'Dustbowl', tier: 1 }, { name: 'Redstone', tier: 1 },
@@ -49,7 +71,8 @@ const countryRoleAliases = {
   Polónia: ['🇵🇱 Polónia', 'Polónia'],
   Suíça: ['🇨🇭 Suíça', 'Suíça'],
   Suécia: ['🇸🇪 Suécia', 'Suécia'],
-  Espanha: ['España ES', '🇪🇸 Espanha', 'Espanha']
+  Espanha: ['España ES', '🇪🇸 Espanha', 'Espanha', '🇪🇸 Spain'],
+  França: ['France FR', '🇫🇷 France', 'France', 'França']
 };
 const rankRoleSpecs = [
   { name: '👑 Líder', aliases: ['Líder'], color: 0xF1C40F },
@@ -58,10 +81,17 @@ const rankRoleSpecs = [
   { name: '🐣 Recruta', aliases: ['Recruta'], color: 0x2ECC71 }
 ];
 const countryRoleSpecs = [
+  { name: 'Portugal PT', aliases: ['Portugal PT', '🇵🇹 Portugal', 'Portugal'], color: 0x2ECC71 },
+  { name: 'España ES', aliases: ['España ES', '🇪🇸 Espanha', 'Espanha', '🇪🇸 Spain'], color: 0xE74C3C },
+  { name: 'France FR', aliases: ['France FR', '🇫🇷 France', 'France', 'França'], color: 0x3498DB },
   { name: '🇵🇱 Polónia', aliases: ['Polónia'], color: 0xE74C3C },
   { name: '🇨🇭 Suíça', aliases: ['Suíça'], color: 0xFFFFFF },
   { name: '🇸🇪 Suécia', aliases: ['Suécia'], color: 0x3498DB }
 ];
+const languageRoleSpecs = Object.values(languageRoleNames).map((name, index) => ({
+  name,
+  color: [0x5865F2, 0x2ECC71, 0xE67E22, 0x3498DB, 0xE74C3C, 0x95A5A6, 0x3498DB][index]
+}));
 
 fs.mkdirSync('/app/data', { recursive: true });
 const db = new Database('/app/data/tdcc.sqlite');
@@ -96,7 +126,8 @@ db.exec([
   'CREATE INDEX IF NOT EXISTS idx_raids_requester_status ON raids(requester_id,status)',
   "CREATE TABLE IF NOT EXISTS raid_responses (raid_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, response TEXT NOT NULL CHECK(response IN ('helping','unavailable')), updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(raid_id,user_id), FOREIGN KEY(raid_id) REFERENCES raids(id) ON DELETE CASCADE)",
   'CREATE TABLE IF NOT EXISTS raid_preferences (user_id TEXT PRIMARY KEY, opted_out INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
-  "CREATE TABLE IF NOT EXISTS clan_applications (user_id TEXT PRIMARY KEY, discord_username TEXT NOT NULL, game_username TEXT, experience TEXT, motivation TEXT, availability TEXT, status TEXT NOT NULL DEFAULT 'awaiting_form', joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, submitted_at TEXT, reviewed_at TEXT, reviewed_by TEXT, arrival_message_id TEXT, application_message_id TEXT)",
+  "CREATE TABLE IF NOT EXISTS clan_applications (user_id TEXT PRIMARY KEY, discord_username TEXT NOT NULL, game_username TEXT, experience TEXT, motivation TEXT, availability TEXT, country TEXT, language TEXT, status TEXT NOT NULL DEFAULT 'awaiting_form', joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, submitted_at TEXT, reviewed_at TEXT, reviewed_by TEXT, arrival_message_id TEXT, application_message_id TEXT)",
+  "CREATE TABLE IF NOT EXISTS country_role_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, country_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewed_at TEXT, reviewed_by TEXT, role_id TEXT, message_id TEXT)",
   'INSERT OR IGNORE INTO profiles(user_id,username,country) SELECT v.user_id,v.username,v.country FROM votes v WHERE v.rowid IN (SELECT MAX(rowid) FROM votes GROUP BY user_id)',
   'INSERT OR IGNORE INTO game_details(wipe_id,user_id,username,server,settlement,coord_x,coord_y,updated_at) SELECT wipe_id,user_id,username,server,settlement,coord_x,coord_y,COALESCE(updated_at,joined_at) FROM votes WHERE server IS NOT NULL OR settlement IS NOT NULL OR coord_x IS NOT NULL OR coord_y IS NOT NULL',
   "UPDATE votes SET yes_since=COALESCE(yes_since,joined_at),updated_at=COALESCE(updated_at,joined_at) WHERE vote='yes'",
@@ -108,6 +139,8 @@ ensureColumn('game_details', 'settlement_no', 'INTEGER');
 ensureColumn('game_details', 'tier', 'INTEGER');
 ensureColumn('raids', 'session_id', 'INTEGER');
 ensureColumn('raid_sessions', 'wipe_id', 'INTEGER');
+ensureColumn('clan_applications', 'country', 'TEXT');
+ensureColumn('clan_applications', 'language', 'TEXT');
 db.prepare("SELECT * FROM game_details WHERE settlement IS NOT NULL AND district IS NULL").all().forEach(row => {
   try {
     const parsed = normalizeSettlement(row.settlement);
