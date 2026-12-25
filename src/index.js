@@ -68,7 +68,9 @@ ensureColumn('votes', 'updated_at', 'TEXT');
 db.exec([
   'CREATE TABLE IF NOT EXISTS profiles (user_id TEXT PRIMARY KEY, username TEXT NOT NULL, country TEXT, rank TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
   'CREATE TABLE IF NOT EXISTS panel_messages (wipe_id INTEGER PRIMARY KEY, channel_id TEXT NOT NULL, message_id TEXT NOT NULL, FOREIGN KEY(wipe_id) REFERENCES wipes(id))',
+  'CREATE TABLE IF NOT EXISTS game_details (wipe_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, server TEXT, settlement TEXT, coord_x TEXT, coord_y TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(wipe_id,user_id), FOREIGN KEY(wipe_id) REFERENCES wipes(id))',
   'INSERT OR IGNORE INTO profiles(user_id,username,country) SELECT v.user_id,v.username,v.country FROM votes v WHERE v.rowid IN (SELECT MAX(rowid) FROM votes GROUP BY user_id)',
+  'INSERT OR IGNORE INTO game_details(wipe_id,user_id,username,server,settlement,coord_x,coord_y,updated_at) SELECT wipe_id,user_id,username,server,settlement,coord_x,coord_y,COALESCE(updated_at,joined_at) FROM votes WHERE server IS NOT NULL OR settlement IS NOT NULL OR coord_x IS NOT NULL OR coord_y IS NOT NULL',
   "UPDATE votes SET yes_since=COALESCE(yes_since,joined_at),updated_at=COALESCE(updated_at,joined_at) WHERE vote='yes'",
   'UPDATE votes SET updated_at=COALESCE(updated_at,joined_at) WHERE updated_at IS NULL',
   'UPDATE votes SET server=(SELECT s.server FROM servers s WHERE s.wipe_id=votes.wipe_id AND s.user_id=votes.user_id) WHERE server IS NULL AND EXISTS(SELECT 1 FROM servers s WHERE s.wipe_id=votes.wipe_id AND s.user_id=votes.user_id)'
@@ -112,7 +114,7 @@ function upsertProfile(userId, username, country) {
     .run(userId, username, country || null);
 }
 function rawRows(wipeId) {
-  return db.prepare("SELECT v.*,p.rank AS rank FROM votes v LEFT JOIN profiles p ON p.user_id=v.user_id WHERE v.wipe_id=? ORDER BY CASE v.vote WHEN 'yes' THEN 0 WHEN 'maybe' THEN 1 ELSE 2 END,CASE WHEN v.vote='yes' THEN COALESCE(v.yes_since,v.joined_at) ELSE v.joined_at END,v.joined_at").all(wipeId);
+  return db.prepare("SELECT v.wipe_id,v.user_id,v.username,v.vote,v.country,v.joined_at,v.yes_since,v.updated_at,g.server,g.settlement,g.coord_x,g.coord_y,p.rank AS rank FROM votes v LEFT JOIN profiles p ON p.user_id=v.user_id LEFT JOIN game_details g ON g.wipe_id=v.wipe_id AND g.user_id=v.user_id WHERE v.wipe_id=? ORDER BY CASE v.vote WHEN 'yes' THEN 0 WHEN 'maybe' THEN 1 ELSE 2 END,CASE WHEN v.vote='yes' THEN COALESCE(v.yes_since,v.joined_at) ELSE v.joined_at END,v.joined_at").all(wipeId);
 }
 function roster(wipeId) {
   const list = rawRows(wipeId);
@@ -150,12 +152,14 @@ function setVote(wipeId, userId, username, vote, country) {
   })();
 }
 function updateGameDetails(wipeId, userId, username, values) {
-  if (!db.prepare('SELECT 1 FROM votes WHERE wipe_id=? AND user_id=?').get(wipeId, userId)) {
-    throw new Error('Regista primeiro a tua disponibilidade com Sim, Talvez ou Não.');
-  }
-  db.prepare('UPDATE votes SET server=COALESCE(?,server),settlement=COALESCE(?,settlement),coord_x=COALESCE(?,coord_x),coord_y=COALESCE(?,coord_y),updated_at=? WHERE wipe_id=? AND user_id=?')
-    .run(values.server || null, values.settlement || null, values.x || null, values.y || null, new Date().toISOString(), wipeId, userId);
-  db.prepare('UPDATE profiles SET username=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?').run(username, userId);
+  const now = new Date().toISOString();
+  db.prepare(`INSERT INTO game_details(wipe_id,user_id,username,server,settlement,coord_x,coord_y,updated_at)
+    VALUES(?,?,?,?,?,?,?,?)
+    ON CONFLICT(wipe_id,user_id) DO UPDATE SET username=excluded.username,server=excluded.server,
+    settlement=excluded.settlement,coord_x=excluded.coord_x,coord_y=excluded.coord_y,updated_at=excluded.updated_at`)
+    .run(wipeId, userId, username, values.server || null, values.settlement || null,
+      values.x || null, values.y || null, now);
+  upsertProfile(userId, username, null);
 }
 function updateCountry(wipeId, userId, username, country) {
   if (country && !countries.includes(country)) throw new Error('País inválido.');
@@ -184,20 +188,50 @@ function formatDate(value) {
 }
 function statusEmbed(wipe) {
   const entries = roster(wipe.id), stats = statsFor(wipe.id);
-  const line = list => list.length ? list.map((x, i) => (i + 1) + '. ' + x.username + (x.country ? ' · ' + x.country : '')).join(';\n') : '—';
+  const detailsOnly = db.prepare(\`SELECT g.* FROM game_details g
+    LEFT JOIN votes v ON v.wipe_id=g.wipe_id AND v.user_id=g.user_id
+    WHERE g.wipe_id=? AND v.user_id IS NULL ORDER BY g.updated_at DESC\`).all(wipe.id);
+  const shortCountry = value => ({ Portugal: 'PT', Polónia: 'PL', Suíça: 'CH', Suécia: 'SE', Espanha: 'ES' }[value] || '—');
+  const compact = person => {
+    const name = String(person.username || 'Jogador').slice(0, 18);
+    const server = String(person.server || '—').slice(0, 12);
+    const settlement = String(person.settlement || '—').slice(0, 16);
+    const coords = person.coord_x || person.coord_y
+      ? ' (' + String(person.coord_x || '?').slice(0, 6) + ',' + String(person.coord_y || '?').slice(0, 6) + ')'
+      : '';
+    return name + ' · ' + shortCountry(person.country) + ' · S:' + server + ' · ' + settlement + coords;
+  };
+  const fields = [];
+  const appendGroups = (title, items, formatter, groupSize = 8) => {
+    if (!items.length) { fields.push({ name: title, value: '—', inline: false }); return; }
+    for (let start = 0; start < items.length; start += groupSize) {
+      const group = items.slice(start, start + groupSize);
+      fields.push({
+        name: items.length > groupSize ? title + ' (' + (start + 1) + '–' + (start + group.length) + ')' : title,
+        value: group.map((item, index) => (start + index + 1) + '. ' + formatter(item)).join('\n').slice(0, 1024),
+        inline: false
+      });
+    }
+  };
+  appendGroups('✅ Confirmados (' + stats.confirmed + '/' + CAPACITY + ')',
+    entries.filter(x => x.state === 'confirmed'), compact, 8);
+  appendGroups('⏳ Lista de espera (' + stats.waiting + ')',
+    entries.filter(x => x.state === 'waiting'), compact, 8);
+  const maybe = entries.filter(x => x.vote === 'maybe');
+  if (maybe.length) appendGroups('🤔 Talvez (' + stats.maybe + ')', maybe.slice(0, 8),
+    x => String(x.username).slice(0, 24) + (x.country ? ' · ' + shortCountry(x.country) : ''), 8);
+  if (detailsOnly.length) appendGroups('📍 Dados de jogo sem disponibilidade (' + detailsOnly.length + ')',
+    detailsOnly.slice(0, 8), compact, 8);
   return new EmbedBuilder().setColor(wipe.status === 'open' ? 0x16A6B8 : 0x7F8C8D)
     .setTitle('🐢 TDCC — ' + wipe.title)
     .setDescription('**Período:** ' + formatDate(wipe.starts_at) + ' → ' + formatDate(wipe.ends_at) +
       '\n**Estado:** ' + (wipe.status === 'open' ? '🟢 Inscrições abertas' : '🔒 Inscrições fechadas') +
-      '\n**Vagas confirmadas:** ' + stats.confirmed + '/' + CAPACITY +
-      '\n**Lista de espera:** ' + stats.waiting +
-      '\n**Talvez:** ' + stats.maybe + ' · **Não:** ' + stats.no)
-    .addFields(
-      { name: '✅ Confirmados', value: line(entries.filter(x => x.state === 'confirmed').slice(0, 8)), inline: true },
-      { name: '⏳ Lista de espera', value: line(entries.filter(x => x.state === 'waiting').slice(0, 5)), inline: true },
-      { name: '🤔 Talvez', value: line(entries.filter(x => x.vote === 'maybe').slice(0, 5)), inline: true }
-    )
-    .setFooter({ text: 'TDCC | Turma do Casco · Promoção automática da lista de espera' });
+      '\n**Confirmados:** ' + stats.confirmed + '/' + CAPACITY +
+      ' · **Espera:** ' + stats.waiting +
+      '\n**Talvez:** ' + stats.maybe + ' · **Não:** ' + stats.no +
+      '\n*Srv = servidor · Settlement e coordenadas são indicativos de localização.*')
+    .addFields(fields.slice(0, 25))
+    .setFooter({ text: 'TDCC | Quadro do wipe · Atualiza automaticamente quando alguém responde ou atualiza os dados' });
 }
 function panelComponents(wipe) {
   const active = wipe.status === 'open';
