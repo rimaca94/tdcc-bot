@@ -466,6 +466,7 @@ const tdccRoomPlan = [
       { name: '🍹・conv-store-bridge', type: ChannelType.GuildVoice, userLimit: 3 },
       { name: '🏨・season-hotel', type: ChannelType.GuildVoice, userLimit: 3 },
       { name: '🏨・reef-hotel', type: ChannelType.GuildVoice, userLimit: 3 },
+      { name: '🏨・grand-hotel', type: ChannelType.GuildVoice, userLimit: 3 },
       { name: '🍔・rusty-burgers-cafe', type: ChannelType.GuildVoice, userLimit: 3 },
       { name: '💊・pharmacy-east', type: ChannelType.GuildVoice, userLimit: 3 }
     ]
