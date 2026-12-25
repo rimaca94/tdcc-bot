@@ -466,7 +466,7 @@ const tdccRoomPlan = [
       { name: '🍹・conv-store-bridge', type: ChannelType.GuildVoice, userLimit: 3 },
       { name: '🏨・season-hotel', type: ChannelType.GuildVoice, userLimit: 3 },
       { name: '🏨・reef-hotel', type: ChannelType.GuildVoice, userLimit: 3 },
-      { name: '🏨・grand-hotel', type: ChannelType.GuildVoice, userLimit: 3 },
+      { name: '🏨・grand-hotel', type: ChannelType.GuildVoice, userLimit: 12 },
       { name: '🍔・rusty-burgers-cafe', type: ChannelType.GuildVoice, userLimit: 3 },
       { name: '💊・pharmacy-east', type: ChannelType.GuildVoice, userLimit: 3 }
     ]
@@ -569,6 +569,10 @@ async function ensureTdccRooms(guild) {
         movedChannels += 1;
       }
 
+      // Keep existing voice rooms aligned with the configured capacity.
+      if (spec.type === ChannelType.GuildVoice && spec.userLimit && channel.userLimit !== spec.userLimit) {
+        await channel.setUserLimit(spec.userLimit, 'Atualizar limite de participantes da sala TDCC');
+      }
       // Sync explicitly with the parent category, clearing any stale per-channel grants.
       await channel.lockPermissions();
       syncedChannels += 1;
