@@ -373,30 +373,42 @@ async function enforceInvitePolicy(guild) {
 
   if (canManageRoles) {
     await guild.roles.fetch();
+    let roleChanges = 0, roleErrors = 0;
     for (const role of guild.roles.cache.values()) {
       const allowed = leaderNames.includes(role.name) || officerNames.includes(role.name) ||
         role.permissions.has(PermissionFlagsBits.Administrator);
       const next = allowed ? role.permissions.add(invitePermission) : role.permissions.remove(invitePermission);
-      if (!next.equals(role.permissions)) await role.setPermissions(next, invitePolicyReason);
+      if (next.equals(role.permissions)) continue;
+      try {
+        await role.setPermissions(next, invitePolicyReason);
+        roleChanges += 1;
+      } catch (error) {
+        roleErrors += 1;
+        console.warn('Não foi possível ajustar o cargo ' + role.name + ': ' + error.message);
+      }
     }
-    console.log('Permissão base de criar convites sincronizada: Officer/Líder/Admin.');
+    console.log('Permissão base de convites processada: ' + roleChanges + ' cargos atualizados; ' + roleErrors + ' falhas.');
   } else {
     console.error('Falta Manage Roles para aplicar a regra de convites aos cargos.');
   }
 
   if (canManageChannels) {
     await guild.channels.fetch();
-    let cleaned = 0;
+    let cleaned = 0, overwriteErrors = 0;
     for (const channel of guild.channels.cache.values()) {
       if (!channel.permissionOverwrites) continue;
       for (const overwrite of channel.permissionOverwrites.cache.values()) {
-        if (overwrite.allow.has(invitePermission) || overwrite.deny.has(invitePermission)) {
+        if (!overwrite.allow.has(invitePermission) && !overwrite.deny.has(invitePermission)) continue;
+        try {
           await channel.permissionOverwrites.edit(overwrite.id, { CreateInstantInvite: null }, invitePolicyReason);
           cleaned += 1;
+        } catch (error) {
+          overwriteErrors += 1;
+          console.warn('Não foi possível limpar a permissão de convite em ' + channel.name + ': ' + error.message);
         }
       }
     }
-    console.log('Overrides de convite removidos de ' + cleaned + ' permissões de canal.');
+    console.log('Overrides de convite removidos: ' + cleaned + '; falhas: ' + overwriteErrors + '.');
   } else {
     console.error('Falta Manage Channels para neutralizar exceções de convites nos canais.');
   }
@@ -408,17 +420,28 @@ async function enforceInvitePolicy(guild) {
     } else {
       try {
         const invites = await guild.invites.fetch();
-        let deleted = 0;
+        let deleted = 0, deleteErrors = 0;
         for (const invite of invites.values()) {
-          await invite.delete('Limpeza inicial de convites antigos TDCC');
-          deleted += 1;
+          try {
+            await invite.delete('Limpeza inicial de convites antigos TDCC');
+            deleted += 1;
+          } catch (error) {
+            deleteErrors += 1;
+            console.warn('Não foi possível apagar o convite ' + invite.code + ': ' + error.message);
+          }
         }
-        db.prepare("INSERT INTO bot_settings(key,value) VALUES('legacy_invites_removed','1') ON CONFLICT(key) DO UPDATE SET value='1',updated_at=CURRENT_TIMESTAMP").run();
-        console.log('Limpeza inicial concluída: ' + deleted + ' convites antigos apagados.');
+        if (deleteErrors === 0) {
+          db.prepare("INSERT INTO bot_settings(key,value) VALUES('legacy_invites_removed','1') ON CONFLICT(key) DO UPDATE SET value='1',updated_at=CURRENT_TIMESTAMP").run();
+          console.log('Limpeza inicial concluída: ' + deleted + ' convites antigos apagados.');
+        } else {
+          console.error('Limpeza parcial de convites: ' + deleted + ' apagados; ' + deleteErrors + ' falhas. Será repetida no próximo arranque.');
+        }
       } catch (error) {
-        console.error('Não foi possível apagar os convites antigos:', error.message);
+        console.error('Não foi possível listar/apagar os convites antigos:', error.message);
       }
     }
+  } else {
+    console.log('Limpeza inicial de convites já concluída anteriormente.');
   }
 }
 client.on(Events.InviteCreate, async invite => {
