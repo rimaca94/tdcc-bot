@@ -620,7 +620,7 @@ function statusEmbed(wipe) {
   }
   return new EmbedBuilder().setColor(wipe.status === 'open' ? 0x16A6B8 : 0x7F8C8D)
     .setTitle('🐢 TDCC — ' + wipe.title)
-    .setDescription('**Período:** ' + formatDate(wipe.starts_at) + ' → ' + formatDate(wipe.ends_at) +
+    .setDescription('**Wipe ID:** #' + wipe.id + '\n**Período:** ' + formatDate(wipe.starts_at) + ' → ' + formatDate(wipe.ends_at) +
       '\n**Estado:** ' + (wipe.status === 'open' ? '🟢 Inscrições abertas' : '🔒 Inscrições fechadas') +
       '\n**Confirmados:** ' + stats.confirmed + '/' + CAPACITY +
       ' · **Espera:** ' + stats.waiting +
@@ -1275,8 +1275,9 @@ async function handleCommand(i) {
       '• /wipe-server e /wipe-settlement — atualizam os teus dados de jogo.\n' +
       '• /wipe-status e /wipe-list — mostram vagas e lista de espera.\n' +
       '• /tdcc-dashboard — apresenta o link do painel privado.\n' +
-      '• /raid-session-start and /raid-session-end — Leaders/Officers start or end the current game session.\n' +
-      '• Session buttons — I\'m playing / I\'m not playing manage current-session membership and Raid Response separately from future wipes.\n' +
+      '• /raid-session-start — Leaders/Officers start the current session by entering the server and the exact title or ID of the wipe being played.\n' +
+      '• All Confirmed players (Yes, within the 50-player capacity) in that wipe automatically receive Conflict access. Waiting list, Maybe and No are not included.\n' +
+      '• /raid-session-end — closes the current session and removes its access roles.\n' +
       '• /raid-session-location — save your current base for the active game session.\n' +
       '• /raid — request reinforcements using your current-session server and base.\n' +
       '• /raid-optout and /raid-optin — mute or re-enable current-session emergency notifications.\n' +
@@ -1352,7 +1353,7 @@ async function handleCommand(i) {
     if (!role) return i.editReply({ content: 'The Raid Response role is missing. Please contact an Officer.' });
     const session = getActiveRaidSession();
     if (cmd === 'raid-optin') {
-      if (!session || !isRaidSessionParticipant(session.id, i.user.id)) return i.editReply({ content: 'Join the current game session using the panel in #🚨・raid-alertas before enabling notifications.' });
+      if (!session || !isRaidSessionParticipant(session.id, i.user.id)) return i.editReply({ content: 'You must be a Confirmed participant in the wipe selected for the current game session to enable notifications.' });
       db.prepare("INSERT INTO raid_preferences(user_id,opted_out) VALUES(?,0) ON CONFLICT(user_id) DO UPDATE SET opted_out=0,updated_at=CURRENT_TIMESTAMP").run(i.user.id);
       if (!member.roles.cache.has(role.id)) await member.roles.add(role, 'Member re-enabled current-session raid alert notifications');
       return i.editReply({ content: '✅ You are subscribed to raid alerts for the current game session on server **' + session.server + '**.' });
