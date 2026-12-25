@@ -353,31 +353,44 @@ async function refreshRaidMessage(raidId) {
 function isTdccMember(member) {
   return Boolean(member && member.roles.cache.some(role => tdccRoomMembershipAliases.includes(role.name)));
 }
+function isWipeParticipant(wipeId, userId) {
+  if (!wipeId || !userId) return false;
+  return Boolean(db.prepare('SELECT 1 FROM votes WHERE wipe_id=? AND user_id=?').get(wipeId, userId));
+}
+function isActiveWipeParticipant(userId) {
+  const wipe = latestWipe();
+  return Boolean(wipe && isWipeParticipant(wipe.id, userId));
+}
 function hasRaidOptedOut(userId) {
   return db.prepare('SELECT opted_out FROM raid_preferences WHERE user_id=?').get(userId)?.opted_out === 1;
 }
-async function syncRaidResponseForMember(member, raidRole = null) {
+async function syncRaidResponseForMember(member, raidRole = null, wipeId = latestWipe()?.id) {
   if (!member || member.user?.bot) return;
   const role = raidRole || member.guild.roles.cache.find(x => x.name === 'Raid Response');
   if (!role) return;
-  const shouldSubscribe = isTdccMember(member) && !hasRaidOptedOut(member.id);
+  const shouldSubscribe = Boolean(wipeId && isWipeParticipant(wipeId, member.id)) && !hasRaidOptedOut(member.id);
   const hasRole = member.roles.cache.has(role.id);
   if (shouldSubscribe && !hasRole) {
-    await member.roles.add(role, 'Automatic default subscription for TDCC raid alerts');
+    await member.roles.add(role, 'Automatic subscription for members registered in the active TDCC wipe');
     return 'added';
   }
   if (!shouldSubscribe && hasRole) {
-    await member.roles.remove(role, 'Remove Raid Response from non-members or opted-out members');
+    await member.roles.remove(role, 'Remove Raid Response when not registered in the active TDCC wipe or opted out');
     return 'removed';
   }
   return 'unchanged';
+}
+async function syncRaidResponseUser(userId, guild = null) {
+  const targetGuild = guild || await client.guilds.fetch(DISCORD_GUILD_ID);
+  const member = await targetGuild.members.fetch(userId);
+  return syncRaidResponseForMember(member);
 }
 async function syncRaidResponseMembers(guild) {
   let members;
   try {
     members = await guild.members.fetch();
   } catch (error) {
-    console.error('Could not fetch all guild members for Raid Response sync. Enable the Server Members Intent in the Discord Developer Portal. ' + error.message);
+    console.error('Could not fetch all guild members for Raid Response sync. Check Server Members Intent in Discord Developer Portal. ' + error.message);
     return;
   }
   const role = guild.roles.cache.find(x => x.name === 'Raid Response');
@@ -385,23 +398,25 @@ async function syncRaidResponseMembers(guild) {
     console.error('Raid Response role not found; member subscription sync skipped.');
     return;
   }
+  const wipe = latestWipe();
   let eligible = 0, added = 0, alreadySubscribed = 0, removed = 0, failed = 0;
   for (const member of members.values()) {
-    const isMember = isTdccMember(member);
+    if (member.user?.bot) continue;
+    const participant = Boolean(wipe && isWipeParticipant(wipe.id, member.id));
     const alreadyHasRole = member.roles.cache.has(role.id);
-    if (isMember) eligible++;
-    if (!isMember && !alreadyHasRole) continue;
+    if (participant) eligible++;
+    if (!participant && !alreadyHasRole) continue;
     try {
-      const result = await syncRaidResponseForMember(member, role);
+      const result = await syncRaidResponseForMember(member, role, wipe?.id || null);
       if (result === 'added') added++;
       else if (result === 'removed') removed++;
-      else if (isMember) alreadySubscribed++;
+      else if (participant) alreadySubscribed++;
     } catch (error) {
       failed++;
       console.warn('Could not sync Raid Response for ' + member.user.tag + ': ' + error.message);
     }
   }
-  console.log('Raid Response member sync complete. Eligible TDCC members: ' + eligible + '; added: ' + added + '; already subscribed: ' + alreadySubscribed + '; removed: ' + removed + '; failed: ' + failed + '.');
+  console.log('Raid Response wipe sync complete. Active wipe: ' + (wipe?.title || 'none') + '; registered members: ' + eligible + '; added: ' + added + '; already subscribed: ' + alreadySubscribed + '; removed: ' + removed + '; failed: ' + failed + '.');
 }
 client.on(Events.GuildMemberAdd, async member => {
   try { await syncRaidResponseForMember(member); }
@@ -418,7 +433,7 @@ client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
 });
 async function createRaidAlert(interaction, wipe, details, urgency, note) {
   const member = await interaction.guild.members.fetch(interaction.user.id);
-  if (!isTdccMember(member)) throw new Error('This command is only available to TDCC members.');
+  if (!isWipeParticipant(wipe.id, interaction.user.id)) throw new Error('You must be registered in this wipe to request raid reinforcements.');
   const active = db.prepare("SELECT id,channel_id,message_id FROM raids WHERE wipe_id=? AND requester_id=? AND status='open' ORDER BY id DESC LIMIT 1")
     .get(wipe.id, interaction.user.id);
   if (active) {
@@ -1102,6 +1117,8 @@ const dashboardServer = http.createServer(async (req, res) => {
       const previous = latestWipe();
       const id = createWipe(body.title, body.start || null, body.days || DEFAULT_DURATION_DAYS, 'dashboard');
       if (previous) await refreshPanel(previous.id);
+      try { await syncRaidResponseMembers(await client.guilds.fetch(DISCORD_GUILD_ID)); }
+      catch (error) { console.warn('Raid Response new-wipe sync failed:', error.message); }
       return json(res, 201, { ok: true, id });
     }
     const wipeAction = path.match(/^\/api\/wipes\/(\d+)\/(close|reopen)$/);
@@ -1116,6 +1133,8 @@ const dashboardServer = http.createServer(async (req, res) => {
         db.prepare("UPDATE wipes SET status='open' WHERE id=?").run(id);
       }
       await refreshPanel(id);
+      try { await syncRaidResponseMembers(await client.guilds.fetch(DISCORD_GUILD_ID)); }
+      catch (error) { console.warn('Raid Response wipe-state sync failed:', error.message); }
       return json(res, 200, { ok: true });
     }
     if (path === '/api/members' && req.method === 'POST') {
@@ -1158,6 +1177,8 @@ const dashboardServer = http.createServer(async (req, res) => {
         catch (error) { console.warn('Tag de país não sincronizada:', error.message); }
       }
       if (body.rank !== undefined) await setRankDiscordRole(userId, body.rank || null);
+      try { await syncRaidResponseUser(userId); }
+      catch (error) { console.warn('Raid Response dashboard sync failed:', error.message); }
       await refreshPanel(wipe.id);
       return json(res, 200, { ok: true });
     }
@@ -1199,8 +1220,8 @@ async function handleCommand(i) {
     const member = await i.guild.members.fetch(i.user.id);
     const role = i.guild.roles.cache.find(x => x.name === 'Raid Response');
     if (!role) return i.editReply({ content: 'The Raid Response role is missing. Please contact an Officer.' });
-    if (!isTdccMember(member)) return i.editReply({ content: 'This feature is only available to TDCC members.' });
     if (cmd === 'raid-optin') {
+      if (!isActiveWipeParticipant(i.user.id)) return i.editReply({ content: 'You must be registered in the active TDCC wipe to receive Raid Response notifications.' });
       db.prepare("INSERT INTO raid_preferences(user_id,opted_out) VALUES(?,0) ON CONFLICT(user_id) DO UPDATE SET opted_out=0,updated_at=CURRENT_TIMESTAMP").run(i.user.id);
       if (!member.roles.cache.has(role.id)) await member.roles.add(role, 'Member re-enabled TDCC raid alert notifications');
       return i.editReply({ content: '✅ You are subscribed to raid alerts. You will be mentioned whenever reinforcements are requested.' });
@@ -1235,8 +1256,8 @@ async function handleCommand(i) {
     if (!i.guild) return i.reply({ ephemeral: true, content: 'This command only works in the TDCC server.' });
     await i.deferReply({ ephemeral: true });
     const member = await i.guild.members.fetch(i.user.id);
-    if (!isTdccMember(member)) return i.editReply({ content: 'This command is only available to TDCC members.' });
     const wipe = latestWipe() || latestAnyWipe();
+    if (!wipe || !isWipeParticipant(wipe.id, i.user.id)) return i.editReply({ content: 'This command is only available to members registered in the current TDCC wipe.' });
     if (!wipe) return i.editReply({ content: 'No wipes have been created yet.' });
     const openRaids = db.prepare("SELECT * FROM raids WHERE wipe_id=? AND status='open' ORDER BY created_at DESC LIMIT 15").all(wipe.id);
     if (!openRaids.length) return i.editReply({ content: '✅ There are no open reinforcements requests for this wipe.' });
@@ -1277,6 +1298,8 @@ async function handleCommand(i) {
       const previous = latestWipe();
       const id = createWipe(i.options.getString('titulo'), i.options.getString('inicio'), duration, i.user.id);
       if (previous) await refreshPanel(previous.id);
+      try { await syncRaidResponseMembers(i.guild); }
+      catch (error) { console.warn('Raid Response new-wipe sync failed:', error.message); }
       return i.reply({ content: '✅ Wipe criado (ID ' + id + '). Duração: ' + duration + ' dias. Usa /tdcc-painel para publicar as inscrições.' });
     } catch (error) {
       return i.reply({ ephemeral: true, content: error.message });
@@ -1293,6 +1316,8 @@ async function handleCommand(i) {
       db.prepare("UPDATE wipes SET status='closed' WHERE status='open'").run();
       db.prepare("UPDATE wipes SET status='open' WHERE id=?").run(wipe.id);
     }
+    try { await syncRaidResponseMembers(i.guild); }
+    catch (error) { console.warn('Raid Response wipe-state sync failed:', error.message); }
     await refreshPanel(wipe.id);
     return i.reply({ ephemeral: true, content: cmd === 'wipe-close' ? '🔒 Inscrições fechadas.' : '🟢 Inscrições reabertas para ' + wipe.title + '.' });
   }
@@ -1303,6 +1328,8 @@ async function handleCommand(i) {
   if (cmd === 'wipe-vote') {
     const vote = i.options.getString('voto'), country = i.options.getString('pais');
     setVote(wipe.id, i.user.id, i.user.username, vote, country);
+    try { await syncRaidResponseUser(i.user.id, i.guild); }
+    catch (error) { console.warn('Raid Response vote sync failed:', error.message); }
     if (country) {
       try { await setCountryDiscordRole(i.user.id, country); }
       catch (error) { console.warn('Tag de país não atualizada:', error.message); }
@@ -1362,9 +1389,9 @@ client.on(Events.InteractionCreate, async i => {
       if (!i.guild) return i.reply({ ephemeral: true, content: 'This button only works in the TDCC server.' });
       await i.deferReply({ ephemeral: true });
       const member = await i.guild.members.fetch(i.user.id);
-      if (!isTdccMember(member)) return i.editReply({ content: 'This emergency button is only available to TDCC members.' });
       const wipe = latestWipe();
       if (!wipe) return i.editReply({ content: 'There is no active wipe right now.' });
+      if (!isWipeParticipant(wipe.id, i.user.id)) return i.editReply({ content: 'You must be registered in the active TDCC wipe to request reinforcements.' });
       const details = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipe.id, i.user.id);
       try {
         const result = await createRaidAlert(i, wipe, details, 'urgent', '');
@@ -1399,8 +1426,8 @@ client.on(Events.InteractionCreate, async i => {
         }
 
         const member = await i.guild.members.fetch(i.user.id);
-        if (!isTdccMember(member)) {
-          return i.editReply({ content: 'Only TDCC members can respond to raid requests.' });
+        if (!isWipeParticipant(raid.wipe_id, i.user.id)) {
+          return i.editReply({ content: 'Only members registered in this wipe can respond to its raid requests.' });
         }
         const response = action === 'help' ? 'helping' : 'unavailable';
         db.prepare(`INSERT INTO raid_responses(raid_id,user_id,username,response,updated_at)
@@ -1454,6 +1481,8 @@ client.on(Events.InteractionCreate, async i => {
       }
       const vote = match[1];
       setVote(wipe.id, i.user.id, i.user.username, vote, null);
+      try { await syncRaidResponseUser(i.user.id, i.guild); }
+      catch (error) { console.warn('Raid Response panel vote sync failed:', error.message); }
       await refreshPanel(wipe.id);
       const person = roster(wipe.id).find(x => x.user_id === i.user.id);
       const response = vote === 'yes'
