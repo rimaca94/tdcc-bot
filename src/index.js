@@ -311,7 +311,7 @@ function raidPanelEmbed() {
     .setDescription('**Under attack? Request reinforcements with one click.**\n\nPress the button below and the bot will publish your raid alert, notify all subscribed TDCC members, and include your registered base, server and current voice channel.')
     .addFields(
       { name: 'Before requesting help', value: 'Register your location with `/wipe-settlement` and your server with `/wipe-server`. Join a voice channel so responders can join your call automatically.', inline: false },
-      { name: 'Need to change notifications?', value: 'All TDCC members are subscribed by default. Use `/raid-optout` to stop notifications or `/raid-optin` to re-enable them.', inline: false }
+      { name: 'Need to change notifications?', value: 'Members with the `Raid Response` role receive these notifications. Use `/raid-optout` to stop notifications or `/raid-optin` to re-enable them.', inline: false }
     )
     .setFooter({ text: 'TDCC · Emergency response channel' });
 }
