@@ -36,11 +36,12 @@ const applicationLanguages = [
   { label: 'Français', value: 'Français', emoji: '🇫🇷' },
   { label: 'Polski', value: 'Polski', emoji: '🇵🇱' },
   { label: 'Deutsch', value: 'Deutsch', emoji: '🇩🇪' },
-  { label: 'Svenska', value: 'Svenska', emoji: '🇸🇪' }
+  { label: 'Svenska', value: 'Svenska', emoji: '🇸🇪' },
+  { label: 'Italiano', value: 'Italiano', emoji: '🇮🇹' }
 ];
 const languageRoleNames = {
   English: '🗣️ English', Português: '🗣️ Português', Español: '🗣️ Español',
-  Français: '🗣️ Français', Polski: '🗣️ Polski', Deutsch: '🗣️ Deutsch', Svenska: '🗣️ Svenska'
+  Français: '🗣️ Français', Polski: '🗣️ Polski', Deutsch: '🗣️ Deutsch', Svenska: '🗣️ Svenska', Italiano: '🗣️ Italiano'
 };
 const districts = [
   { name: 'Rustvale', tier: 1 }, { name: 'Fairfield', tier: 1 },
@@ -90,7 +91,7 @@ const countryRoleSpecs = [
 ];
 const languageRoleSpecs = Object.values(languageRoleNames).map((name, index) => ({
   name,
-  color: [0x5865F2, 0x2ECC71, 0xE67E22, 0x3498DB, 0xE74C3C, 0x95A5A6, 0x3498DB][index]
+  color: [0x5865F2, 0x2ECC71, 0xE67E22, 0x3498DB, 0xE74C3C, 0x95A5A6, 0x3498DB, 0x16A085][index]
 }));
 
 fs.mkdirSync('/app/data', { recursive: true });
@@ -1196,11 +1197,24 @@ async function logNewGuildMember(member) {
   if (member.user?.bot) return;
   const pendingRole = member.guild.roles.cache.find(role => role.name === 'TDCC Pending');
   const recruitRole = member.guild.roles.cache.find(role => (rankAliases['🐣 Recruta'] || ['🐣 Recruta', 'Recruta']).includes(role.name));
-  const existing = db.prepare('SELECT status FROM clan_applications WHERE user_id=?').get(member.id);
+  const existing = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(member.id);
   const alreadyApproved = existing?.status === 'approved';
   if (alreadyApproved && recruitRole) {
     await member.roles.add(recruitRole, 'Restore TDCC membership for a previously approved returning member');
     if (pendingRole && member.roles.cache.has(pendingRole.id)) await member.roles.remove(pendingRole, 'Previously approved TDCC member rejoined');
+    if (existing.country && existing.country !== 'Other') {
+      const knownCountry = applicationCountries.some(item => item.value === existing.country && item.value !== 'Other');
+      if (knownCountry) {
+        const countryRole = await ensureApplicationCountryRole(member.guild, existing.country);
+        if (!member.roles.cache.has(countryRole.id)) await member.roles.add(countryRole, 'Restore approved TDCC country tag');
+      } else {
+        const request = db.prepare("SELECT role_id FROM country_role_requests WHERE user_id=? AND country_name=? AND status='approved' ORDER BY id DESC LIMIT 1").get(member.id, existing.country);
+        const countryRole = request?.role_id ? member.guild.roles.cache.get(request.role_id) : null;
+        if (countryRole && !member.roles.cache.has(countryRole.id)) await member.roles.add(countryRole, 'Restore approved custom TDCC country tag');
+      }
+    }
+    const languageRole = await ensureApplicationLanguageRole(member.guild, existing.language);
+    if (languageRole && !member.roles.cache.has(languageRole.id)) await member.roles.add(languageRole, 'Restore approved TDCC language tag');
   } else if (pendingRole && !member.roles.cache.has(pendingRole.id)) {
     await member.roles.add(pendingRole, 'Restrict new members to the TDCC application form until approved');
   }
