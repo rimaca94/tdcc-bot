@@ -605,10 +605,10 @@ function statePayload() {
     coordY: x.coord_y || '', rank: x.rank || ''
   }));
   const votedIds = new Set(voted.map(x => x.userId));
-  const detailsOnly = db.prepare(\`SELECT g.*,p.country,p.rank FROM game_details g
+  const detailsOnly = db.prepare(`SELECT g.*,p.country,p.rank FROM game_details g
     LEFT JOIN votes v ON v.wipe_id=g.wipe_id AND v.user_id=g.user_id
     LEFT JOIN profiles p ON p.user_id=g.user_id
-    WHERE g.wipe_id=? AND v.user_id IS NULL ORDER BY g.updated_at DESC\`).all(wipe.id)
+    WHERE g.wipe_id=? AND v.user_id IS NULL ORDER BY g.updated_at DESC`).all(wipe.id)
     .map(x => ({
       userId: x.user_id, username: x.username, vote: null, state: 'details',
       seatPosition: null, waitPosition: null, country: x.country || '',
