@@ -1198,7 +1198,7 @@ async function ensureServerInfoChannels(guild, memberRoles, staffRoles, botRoles
   await category.permissionOverwrites.set([], 'Configurar acesso aos canais informativos de servidores TDCC');
   await category.permissionOverwrites.edit(guild.roles.everyone, { ViewChannel: false, SendMessages: false },
     'Ocultar informação dos servidores a utilizadores sem tag TDCC');
-  for (const role of [...memberRoles, ...staffRoles]) {
+  for (const role of [...memberRoles, ...staffRoles.values()]) {
     await category.permissionOverwrites.edit(role, { ViewChannel: true, ReadMessageHistory: true, SendMessages: false },
       'Permitir leitura da informação de servidores a membros TDCC');
   }
@@ -1229,7 +1229,7 @@ async function ensureServerInfoChannels(guild, memberRoles, staffRoles, botRoles
     await channel.permissionOverwrites.set([], 'Aplicar permissões específicas aos painéis de servidores');
     await channel.permissionOverwrites.edit(guild.roles.everyone, { ViewChannel: false, SendMessages: false },
       'Ocultar canais de servidores a utilizadores sem tag TDCC');
-    for (const role of [...memberRoles, ...staffRoles]) {
+    for (const role of [...memberRoles, ...staffRoles.values()]) {
       await channel.permissionOverwrites.edit(role, { ViewChannel: true, ReadMessageHistory: true, SendMessages: false },
         'Permitir aos membros TDCC consultar a informação dos servidores');
     }
@@ -1272,7 +1272,7 @@ async function configureCommunityChannelAccess(guild, memberRoles, staffRoles, b
     await channel.permissionOverwrites.edit(guild.roles.everyone, {
       ViewChannel: false, SendMessages: false, Connect: false
     }, 'Ocultar canais gerais a quem não tenha tag TDCC');
-    for (const role of [...memberRoles, ...staffRoles]) {
+    for (const role of [...memberRoles, ...staffRoles.values()]) {
       const permissions = { ViewChannel: true, ReadMessageHistory: true };
       if (channel.type === ChannelType.GuildVoice || channel.type === ChannelType.GuildStageVoice) {
         permissions.Connect = true; permissions.Speak = true; permissions.UseVAD = true; permissions.Stream = true;
