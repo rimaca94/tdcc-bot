@@ -318,7 +318,7 @@ function raidComponents(raidId, disabled = false) {
     new ButtonBuilder().setCustomId('raid_help_' + raidId).setLabel('I can help').setEmoji('🏃').setStyle(ButtonStyle.Success).setDisabled(disabled),
     new ButtonBuilder().setCustomId('raid_unavailable_' + raidId).setLabel("Can't help").setEmoji('⛔').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
     new ButtonBuilder().setCustomId('raid_resolve_' + raidId).setLabel('Resolved').setEmoji('🏁').setStyle(ButtonStyle.Danger).setDisabled(disabled)
-  ))];
+  )];
 }
 function raidRequestComponents(session) {
   const active = Boolean(session);
@@ -326,7 +326,7 @@ function raidRequestComponents(session) {
     new ButtonBuilder().setCustomId('raid_session_join').setLabel("I'm playing").setEmoji('🎮').setStyle(ButtonStyle.Success).setDisabled(!active),
     new ButtonBuilder().setCustomId('raid_session_leave').setLabel("I'm not playing").setEmoji('🚪').setStyle(ButtonStyle.Secondary).setDisabled(!active),
     new ButtonBuilder().setCustomId('raid_request_help').setLabel('I AM BEING RAIDED').setEmoji('🚨').setStyle(ButtonStyle.Danger).setDisabled(!active)
-  ))];
+  )];
 }
 function raidPanelEmbed(session, participantCount) {
   const description = session
