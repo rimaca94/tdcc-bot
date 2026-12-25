@@ -1064,6 +1064,14 @@ function isCrownAdmin(member) {
   if (member.id === member.guild.ownerId || member.permissions.has(PermissionFlagsBits.Administrator)) return true;
   return member.roles.cache.some(role => leaderNames.includes(role.name) || role.name.includes('👑'));
 }
+function hasClanMembershipRole(member) {
+  if (!member) return false;
+  const acceptedRoles = new Set([clanMemberRoleName, ...Object.values(rankAliases).flat()]);
+  return member.roles.cache.some(role => acceptedRoles.has(role.name));
+}
+function canApplyToClan(member, application) {
+  return Boolean(member && application?.status !== 'approved' && !hasClanMembershipRole(member));
+}
 function getClanApplicationChannels(guild) {
   const savedArrivals = db.prepare("SELECT value FROM bot_settings WHERE key='clan_arrivals_channel_id'").get()?.value;
   const savedApplication = db.prepare("SELECT value FROM bot_settings WHERE key='clan_application_channel_id'").get()?.value;
@@ -1772,25 +1780,30 @@ client.on(Events.InteractionCreate, async i => {
 
     if (i.isButton() && i.customId === 'tdcc_apply_open') {
       if (!i.guild) return i.reply({ ephemeral: true, content: 'This form is only available in the TDCC server.' });
-      const member = await i.guild.members.fetch(i.user.id);
+      const member = await i.guild.members.fetch({ user: i.user.id, force: true });
+      const existing = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(i.user.id);
+      if (!canApplyToClan(member, existing)) {
+        return i.reply({ ephemeral: true, content: 'Your Discord account is already approved as a TDCC member. You do not need to submit another application.' });
+      }
+      if (existing?.status === 'pending') {
+        return i.reply({ ephemeral: true, content: 'Your application is already waiting for review. A Leader/admin will contact you after a decision.' });
+      }
       const pendingRole = i.guild.roles.cache.find(role => role.name === 'TDCC Pending');
-      if (!pendingRole || !member.roles.cache.has(pendingRole.id)) return i.reply({ ephemeral: true, content: 'Your account is not awaiting TDCC approval. If this is a mistake, contact a Leader.' });
-      const existing = db.prepare('SELECT status FROM clan_applications WHERE user_id=?').get(i.user.id);
-      if (existing?.status === 'pending') return i.reply({ ephemeral: true, content: 'Your application is already waiting for review. A Leader/admin will contact you after a decision.' });
+      if (!pendingRole) return i.reply({ ephemeral: true, content: 'The application access role is missing. Please contact a crown admin.' });
+      if (!member.roles.cache.has(pendingRole.id) && !isCrownAdmin(member)) {
+        await member.roles.add(pendingRole, 'Restrict applicant to TDCC application area until approval');
+      }
       const modal = new ModalBuilder().setCustomId('tdcc_clan_application').setTitle('TDCC clan application');
-      const gameUsername = new TextInputBuilder().setCustomId('game_username').setStyle(TextInputStyle.Short).setRequired(true).setMinLength(2).setMaxLength(100).setPlaceholder('Your exact Rob Run username');
+      const robRunId = new TextInputBuilder().setCustomId('rob_run_id').setStyle(TextInputStyle.Short).setRequired(true).setMinLength(3).setMaxLength(40).setPlaceholder('Your RoB Run player ID (not your Discord ID)');
       const countryMenu = new StringSelectMenuBuilder().setCustomId('country').setPlaceholder('Choose your country flag').setRequired(true)
         .addOptions(applicationCountries.map(item => ({ label: item.label, value: item.value, emoji: { name: item.emoji } })));
       const otherCountry = new TextInputBuilder().setCustomId('other_country').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(80).setPlaceholder('Only if you selected Other');
-      const languageMenu = new StringSelectMenuBuilder().setCustomId('language').setPlaceholder('Choose the language you prefer').setRequired(true)
-        .addOptions(applicationLanguages.map(item => ({ label: item.label, value: item.value, emoji: { name: item.emoji } })));
-      const aboutYou = new TextInputBuilder().setCustomId('about_you').setStyle(TextInputStyle.Paragraph).setRequired(true).setMinLength(20).setMaxLength(900).setPlaceholder('Your experience, why you want to join TDCC and when you usually play.');
+      const aboutYou = new TextInputBuilder().setCustomId('about_you').setStyle(TextInputStyle.Paragraph).setRequired(true).setMinLength(20).setMaxLength(900).setPlaceholder('Tell us about your experience and why you want to join TDCC.');
       modal.addLabelComponents(
-        new LabelBuilder().setLabel('Rob Run username').setTextInputComponent(gameUsername),
-        new LabelBuilder().setLabel('Country').setDescription('Select the flag for your country. Choose Other if it is not listed.').setStringSelectMenuComponent(countryMenu),
-        new LabelBuilder().setLabel('Other country').setDescription('Fill this only when you selected Other above. It will create a country-role request for an admin.').setTextInputComponent(otherCountry),
-        new LabelBuilder().setLabel('Preferred language').setStringSelectMenuComponent(languageMenu),
-        new LabelBuilder().setLabel('About you').setDescription('Tell us about your experience, motivation and availability.').setTextInputComponent(aboutYou)
+        new LabelBuilder().setLabel('RoB Run player ID').setDescription('Enter your in-game player ID, not your Discord ID or display name.').setTextInputComponent(robRunId),
+        new LabelBuilder().setLabel('Country').setDescription('Select your country flag. Choose Other if it is not listed.').setStringSelectMenuComponent(countryMenu),
+        new LabelBuilder().setLabel('Other country').setDescription('Fill this only when you selected Other; a crown admin will review the new country tag.').setTextInputComponent(otherCountry),
+        new LabelBuilder().setLabel('About you').setDescription('Briefly explain your experience and motivation.').setTextInputComponent(aboutYou)
       );
       return i.showModal(modal);
     }
@@ -1798,19 +1811,24 @@ client.on(Events.InteractionCreate, async i => {
     if (i.isModalSubmit() && i.customId === 'tdcc_clan_application') {
       if (!i.guild) return i.reply({ ephemeral: true, content: 'This form is only available in the TDCC server.' });
       await i.deferReply({ ephemeral: true });
-      const member = await i.guild.members.fetch(i.user.id);
-      const pendingRole = i.guild.roles.cache.find(role => role.name === 'TDCC Pending');
-      if (!pendingRole || !member.roles.cache.has(pendingRole.id)) return i.editReply({ content: 'Your account is no longer waiting for TDCC approval.' });
+      const member = await i.guild.members.fetch({ user: i.user.id, force: true });
       const existing = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(i.user.id);
+      if (!canApplyToClan(member, existing)) {
+        return i.editReply({ content: 'Your Discord account is already approved as a TDCC member. You do not need to submit another application.' });
+      }
       if (existing?.status === 'pending') return i.editReply({ content: 'Your application is already waiting for review.' });
+      const pendingRole = i.guild.roles.cache.find(role => role.name === 'TDCC Pending');
+      if (!pendingRole) return i.editReply({ content: 'The application access role is missing. Please contact a crown admin.' });
+      if (!member.roles.cache.has(pendingRole.id) && !isCrownAdmin(member)) {
+        await member.roles.add(pendingRole, 'Restrict applicant to TDCC application area until approval');
+      }
       const value = id => i.fields.getTextInputValue(id).trim();
-      const gameUsername = value('game_username');
+      const robRunId = value('rob_run_id').replace(/[\\r\\n]+/g, '').trim();
       const selectedCountry = i.fields.getStringSelectValues('country')[0];
-      const otherCountryName = value('other_country').replace(/[\r\n]+/g, ' ').trim().slice(0, 80);
-      const language = i.fields.getStringSelectValues('language')[0];
+      const otherCountryName = value('other_country').replace(/[\\r\\n]+/g, ' ').trim().slice(0, 80);
       const aboutYou = value('about_you');
+      if (robRunId.length < 3) return i.editReply({ content: 'Please enter a valid RoB Run player ID.' });
       if (!applicationCountries.some(item => item.value === selectedCountry)) return i.editReply({ content: 'Please select a valid country.' });
-      if (!applicationLanguages.some(item => item.value === language)) return i.editReply({ content: 'Please select a preferred language.' });
       if (selectedCountry === 'Other' && otherCountryName.length < 2) return i.editReply({ content: 'You selected Other. Please enter your country name in the Other country field.' });
       const country = selectedCountry === 'Other' ? otherCountryName : selectedCountry;
       const { arrivals } = getClanApplicationChannels(i.guild);
@@ -1820,12 +1838,12 @@ client.on(Events.InteractionCreate, async i => {
         if (oldMessage) await oldMessage.edit({ components: [] }).catch(() => {});
       }
       const submittedAt = new Date().toISOString();
-      db.prepare(`INSERT INTO clan_applications(user_id,discord_username,game_username,experience,motivation,availability,country,language,status,submitted_at)
-        VALUES(?,?,?,?,?,?,?,?,'pending',?)
-        ON CONFLICT(user_id) DO UPDATE SET discord_username=excluded.discord_username,game_username=excluded.game_username,
-        experience=excluded.experience,motivation=NULL,availability=NULL,country=excluded.country,language=excluded.language,
+      db.prepare(`INSERT INTO clan_applications(user_id,discord_username,game_username,rob_run_id,experience,motivation,availability,country,language,status,submitted_at)
+        VALUES(?,?,NULL,?,?,NULL,NULL,?,NULL,'pending',?)
+        ON CONFLICT(user_id) DO UPDATE SET discord_username=excluded.discord_username,game_username=NULL,rob_run_id=excluded.rob_run_id,
+        experience=excluded.experience,motivation=NULL,availability=NULL,country=excluded.country,language=NULL,
         status='pending',submitted_at=excluded.submitted_at,reviewed_at=NULL,reviewed_by=NULL,application_message_id=NULL`)
-        .run(i.user.id, i.user.tag, gameUsername, aboutYou, null, null, country, language, submittedAt);
+        .run(i.user.id, i.user.tag, robRunId, aboutYou, country, submittedAt);
       const application = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(i.user.id);
       const reviewButtons = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('tdcc_application_approve_' + i.user.id).setLabel('Accept applicant').setEmoji('✅').setStyle(ButtonStyle.Success),
