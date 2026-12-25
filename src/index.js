@@ -1060,6 +1060,9 @@ async function handleCommand(i) {
       '• /wipe-server e /wipe-settlement — atualizam os teus dados de jogo.\n' +
       '• /wipe-status e /wipe-list — mostram vagas e lista de espera.\n' +
       '• /tdcc-dashboard — apresenta o link do painel privado.\n' +
+      '• /raid — pede reforços com a tua base e call preenchidas automaticamente.\n' +
+      '• /raid-optin e /raid-optout — ativar/desativar menções de emergência.\n' +
+      '• /raid-status e /raid-history — consultar pedidos e histórico.\n' +
       '**Capacidade fixa: 50 confirmados; inscrições seguintes entram na lista de espera.**'
     });
   }
