@@ -502,11 +502,12 @@ async function ensureTdccRooms(guild) {
     console.error('Nenhuma tag de membro TDCC encontrada; salas não criadas para evitar exposição pública.');
     return;
   }
+
   const staffRoles = guild.roles.cache.filter(role =>
     leaderNames.includes(role.name) || officerNames.includes(role.name)
   );
   const staffRoleIds = new Set(staffRoles.map(role => role.id));
-  let createdCategories = 0, createdChannels = 0, movedChannels = 0;
+  let createdCategories = 0, createdChannels = 0, movedChannels = 0, syncedChannels = 0;
 
   for (const group of tdccRoomPlan) {
     let category = guild.channels.cache.find(ch =>
@@ -521,20 +522,30 @@ async function ensureTdccRooms(guild) {
       createdCategories += 1;
     }
 
-    // Clear stale overrides, deny @everyone, then explicitly grant access only to TDCC roles.
+    // Reset stale overrides first so only the explicit TDCC grants below remain.
     await category.permissionOverwrites.set([], 'Reconfigurar acesso privado das salas TDCC');
-    await category.permissionOverwrites.edit(everyone, { ViewChannel: false },
-      'Ocultar categoria aos membros sem tag TDCC');
+    await category.permissionOverwrites.edit(everyone, {
+      ViewChannel: false,
+      ...(group.kind === 'operations' ? { Connect: false } : {})
+    }, 'Bloquear visibilidade e ligação de membros sem tag TDCC');
 
     for (const role of memberRoles) {
       const isStaff = staffRoleIds.has(role.id);
       const permissions = { ViewChannel: true, ReadMessageHistory: true };
-      if (group.kind === 'operations' || isStaff) {
+      if (group.kind === 'operations') {
+        permissions.Connect = true;
+        permissions.Speak = true;
+        permissions.UseVAD = true;
+        permissions.Stream = true;
         permissions.SendMessages = true;
         permissions.AttachFiles = true;
         permissions.EmbedLinks = true;
+      } else if (isStaff) {
+        permissions.SendMessages = true;
+        permissions.AttachFiles = true;
+        permissions.EmbedLinks = true;
+        permissions.ManageMessages = true;
       }
-      if (isStaff) permissions.ManageMessages = true;
       await category.permissionOverwrites.edit(role, permissions,
         'Permitir acesso reservado a membros TDCC');
     }
@@ -557,14 +568,17 @@ async function ensureTdccRooms(guild) {
         });
         movedChannels += 1;
       }
-      // An empty channel overwrite set makes the channel inherit its category's private policy.
-      await channel.permissionOverwrites.set([], 'Herdar permissões privadas da categoria TDCC');
+
+      // Sync explicitly with the parent category, clearing any stale per-channel grants.
+      await channel.lockPermissions();
+      syncedChannels += 1;
     }
     console.log('Categoria TDCC "' + group.category + '" configurada com ' + group.channels.length + ' salas.');
   }
 
   console.log('Salas TDCC configuradas. Categorias criadas: ' + createdCategories +
     '; canais criados: ' + createdChannels + '; canais reorganizados: ' + movedChannels +
+    '; canais sincronizados com a categoria: ' + syncedChannels +
     '; tags autorizadas: ' + memberRoles.length + '.');
 }
 async function enforceInvitePolicy(guild) {
