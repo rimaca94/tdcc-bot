@@ -400,13 +400,22 @@ async function refreshRaidMessage(raidId) {
 function isTdccMember(member) {
   return Boolean(member && member.roles.cache.some(role => tdccRoomMembershipAliases.includes(role.name)));
 }
+function hasApprovedClanAccess(member) {
+  if (!member || member.user?.bot) return false;
+  const application = db.prepare('SELECT status FROM clan_applications WHERE user_id=?').get(member.id);
+  return application ? application.status === 'approved' : isTdccMember(member);
+}
 function hasRaidOptedOut(userId) {
   return db.prepare('SELECT opted_out FROM raid_preferences WHERE user_id=?').get(userId)?.opted_out === 1;
 }
 function syncRaidSessionMembersFromWipe(sessionId, wipeId) {
   const wipe = getWipe(wipeId);
   if (!wipe) throw new Error('The selected wipe does not exist.');
-  const confirmed = roster(wipeId).filter(person => person.state === 'confirmed');
+  const confirmed = roster(wipeId).filter(person => {
+    if (person.state !== 'confirmed') return false;
+    const application = db.prepare('SELECT status FROM clan_applications WHERE user_id=?').get(person.user_id);
+    return !application || application.status === 'approved';
+  });
   const upsert = db.prepare(`INSERT INTO raid_session_members(session_id,user_id,username,district,settlement_no,tier,coord_x,coord_y)
     VALUES(?,?,?,?,?,?,?,?)
     ON CONFLICT(session_id,user_id) DO UPDATE SET username=excluded.username,
@@ -439,7 +448,7 @@ async function syncWipeParticipantForMember(member, role = null, sessionId = get
   if (!member || member.user?.bot) return;
   const participantRole = role || member.guild.roles.cache.find(x => x.name === 'Wipe Participant');
   if (!participantRole) return;
-  const shouldHaveRole = Boolean(sessionId && isRaidSessionParticipant(sessionId, member.id));
+  const shouldHaveRole = Boolean(hasApprovedClanAccess(member) && sessionId && isRaidSessionParticipant(sessionId, member.id));
   const hasRole = member.roles.cache.has(participantRole.id);
   if (shouldHaveRole && !hasRole) {
     await member.roles.add(participantRole, 'Confirmed participant in the wipe selected for the current game session');
@@ -455,7 +464,7 @@ async function syncRaidResponseForMember(member, raidRole = null, sessionId = ge
   if (!member || member.user?.bot) return;
   const role = raidRole || member.guild.roles.cache.find(x => x.name === 'Raid Response');
   if (!role) return;
-  const shouldSubscribe = Boolean(sessionId && isRaidSessionParticipant(sessionId, member.id) && !hasRaidOptedOut(member.id));
+  const shouldSubscribe = Boolean(hasApprovedClanAccess(member) && sessionId && isRaidSessionParticipant(sessionId, member.id) && !hasRaidOptedOut(member.id));
   const hasRole = member.roles.cache.has(role.id);
   if (shouldSubscribe && !hasRole) {
     await member.roles.add(role, 'Automatic Raid Response subscription for the current game session');
@@ -1297,11 +1306,13 @@ async function logNewGuildMember(member) {
   const { arrivals } = getClanApplicationChannels(member.guild);
   if (!arrivals) { console.error('New member joined but the private arrivals channel was not found.'); return; }
   const now = new Date().toISOString();
-  const statusText = alreadyApproved
-    ? 'Previously approved member rejoined'
-    : existing?.status === 'revoked'
-      ? 'Previously expelled member rejoined · fresh application required'
-      : 'Waiting for clan application';
+  const statusText = existing?.status === 'left_server'
+    ? 'Returned after leaving Discord · a new application and approval are required'
+    : alreadyApproved
+      ? 'Previously approved member rejoined'
+      : existing?.status === 'revoked'
+        ? 'Previously expelled member rejoined · fresh application required'
+        : 'Waiting for clan application';
   const embed = new EmbedBuilder().setColor(alreadyApproved ? 0x2ECC71 : 0xD99B43)
     .setTitle('👋 New Discord member joined')
     .setDescription('**Member:** ' + member.user.tag + ' (' + member + ')\\n**User ID:** `' + member.id + '`\\n**Joined:** ' + formatRaidDate(now) + '\\n**Status:** ' + statusText)
@@ -1316,27 +1327,43 @@ async function logNewGuildMember(member) {
 }
 async function logDepartingGuildMember(member) {
   if (member.user?.bot) return;
-  const { arrivals } = getClanApplicationChannels(member.guild);
-  if (!arrivals) { console.error('Departing member left but the private arrivals channel was not found.'); return; }
   const application = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(member.id);
   const statusLabels = {
-    approved: 'Accepted TDCC member',
-    pending: 'Application submitted · awaiting review',
-    rejected: 'Application previously declined',
-    awaiting_form: 'Joined but did not submit an application'
+    approved: 'Approved member · approval invalidated on departure',
+    pending: 'Pending application · application invalidated on departure',
+    rejected: 'Previously declined · a fresh application will be required',
+    revoked: 'Previously revoked · a fresh application will be required',
+    awaiting_form: 'Had not yet applied · a fresh application will be required',
+    left_server: 'Had already left previously'
   };
-  const status = application ? (statusLabels[application.status] || application.status) : 'No application record';
+  const status = application ? (statusLabels[application.status] || application.status) : 'No application record · a fresh application will be required';
   const leftAt = new Date().toISOString();
+
+  // Leaving the Discord server always invalidates any previous approval/application.
+  db.prepare(`INSERT INTO clan_applications(user_id,discord_username,status,left_at,application_message_id)
+    VALUES(?,?,'left_server',?,NULL)
+    ON CONFLICT(user_id) DO UPDATE SET discord_username=excluded.discord_username,
+      status='left_server',left_at=excluded.left_at,application_message_id=NULL`)
+    .run(member.id, member.user?.tag || member.id, leftAt);
+
+  const activeSession = getActiveRaidSession();
+  if (activeSession) {
+    db.prepare('DELETE FROM raid_session_members WHERE session_id=? AND user_id=?').run(activeSession.id, member.id);
+  }
+
+  const { arrivals } = getClanApplicationChannels(member.guild);
+  if (!arrivals) {
+    console.error('Departing member left; approval was invalidated, but the private arrivals channel was not found.');
+    return;
+  }
   const embed = new EmbedBuilder()
     .setColor(0xE74C3C)
-    .setTitle('🚪 Discord member left')
-    .setDescription('**Member:** ' + (member.user?.tag || member.id) + '\\n**User ID:** `' + member.id + '`\\n**Left:** ' + formatRaidDate(leftAt) + '\\n**Recruitment status:** ' + status)
+    .setTitle('🚪 Discord member left · approval invalidated')
+    .setDescription('**Member:** ' + (member.user?.tag || member.id) + '\\n**User ID:** `' + member.id + '`\\n**Left:** ' + formatRaidDate(leftAt) + '\\n**Previous status:** ' + status + '\\n**On return:** A new application and fresh crown-admin approval are mandatory.')
     .setFooter({ text: 'TDCC · Arrivals · Departure log' });
   const message = await arrivals.send({ embeds: [embed] });
-  if (application) {
-    db.prepare('UPDATE clan_applications SET left_at=?,leave_message_id=? WHERE user_id=?').run(leftAt, message.id, member.id);
-  }
-  console.log('Member departure logged in arrivals: ' + (member.user?.tag || member.id) + '; recruitment status: ' + status + '.');
+  db.prepare('UPDATE clan_applications SET leave_message_id=? WHERE user_id=?').run(message.id, member.id);
+  console.log('Member departure logged and TDCC approval invalidated: ' + (member.user?.tag || member.id) + '; previous status: ' + status + '.');
 }
 async function applyPendingGateToNewChannel(channel) {
   if (!channel.guild || !channel.permissionOverwrites) return;
@@ -2284,6 +2311,7 @@ client.once(Events.ClientReady, async c => {
       for (const raid of legacyOpenRaids) await refreshRaidMessage(raid.id);
       console.log('Closed legacy raid alerts not linked to a current game session: ' + legacyOpenRaids.length + '.');
     }
+    await invalidateFormerDiscordMembers(guild);
     const currentSession = getActiveRaidSession();
     if (currentSession && !currentSession.wipe_id) {
       db.prepare("UPDATE raid_sessions SET status='ended',ended_at=? WHERE id=? AND status='active'")
