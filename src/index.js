@@ -815,8 +815,13 @@ async function ensureTdccRooms(guild) {
 
   const everyone = guild.roles.everyone;
   const wipeParticipantRole = guild.roles.cache.find(role => role.name === 'Wipe Participant') || null;
-  const ogRoleNames = ['🏆 TDCC origin', ...(rankAliases['🏆 TDCC origin'] || ['TDCC origin'])];
-  const ogRole = guild.roles.cache.find(role => ogRoleNames.includes(role.name)) || null;
+  const ogRoleNames = ['🏆 TDCC origin', ...(rankAliases['🏆 TDCC origin'] || ['TDCC origin']), 'OG', 'OGs', 'TDCC OG', 'OG TDCC'];
+  const normalizeOgRoleName = value => String(value).toLowerCase().replace(/[^a-z0-9]/g, '');
+  const ogRoleAliases = new Set(ogRoleNames.map(normalizeOgRoleName));
+  const ogRole = guild.roles.cache.find(role => {
+    const normalized = normalizeOgRoleName(role.name);
+    return ogRoleAliases.has(normalized) || normalized === 'tdccorigin' || normalized === 'originalgangster';
+  }) || null;
   const botRoles = me.roles.cache.filter(role => role.id !== everyone.id);
   const botRoleIds = new Set(botRoles.map(role => role.id));
   const memberRoles = [];
