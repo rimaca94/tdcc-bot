@@ -374,29 +374,21 @@ async function refreshRaidMessage(raidId) {
 function isTdccMember(member) {
   return Boolean(member && member.roles.cache.some(role => tdccRoomMembershipAliases.includes(role.name)));
 }
-function isWipeParticipant(wipeId, userId) {
-  if (!wipeId || !userId) return false;
-  return Boolean(db.prepare("SELECT 1 FROM votes WHERE wipe_id=? AND user_id=? AND vote IN ('yes','maybe')").get(wipeId, userId));
-}
-function isActiveWipeParticipant(userId) {
-  const wipe = latestWipe();
-  return Boolean(wipe && isWipeParticipant(wipe.id, userId));
-}
 function hasRaidOptedOut(userId) {
   return db.prepare('SELECT opted_out FROM raid_preferences WHERE user_id=?').get(userId)?.opted_out === 1;
 }
-async function syncRaidResponseForMember(member, raidRole = null, wipeId = latestWipe()?.id) {
+async function syncRaidResponseForMember(member, raidRole = null, sessionId = getActiveRaidSession()?.id || null) {
   if (!member || member.user?.bot) return;
   const role = raidRole || member.guild.roles.cache.find(x => x.name === 'Raid Response');
   if (!role) return;
-  const shouldSubscribe = Boolean(wipeId && isWipeParticipant(wipeId, member.id)) && !hasRaidOptedOut(member.id);
+  const shouldSubscribe = Boolean(sessionId && isRaidSessionParticipant(sessionId, member.id) && !hasRaidOptedOut(member.id));
   const hasRole = member.roles.cache.has(role.id);
   if (shouldSubscribe && !hasRole) {
-    await member.roles.add(role, 'Automatic subscription for members registered in the active TDCC wipe');
+    await member.roles.add(role, 'Automatic subscription for the current TDCC game session');
     return 'added';
   }
   if (!shouldSubscribe && hasRole) {
-    await member.roles.remove(role, 'Remove Raid Response when not registered in the active TDCC wipe or opted out');
+    await member.roles.remove(role, 'Remove Raid Response outside the current game session or after opt-out');
     return 'removed';
   }
   return 'unchanged';
@@ -408,49 +400,30 @@ async function syncRaidResponseUser(userId, guild = null) {
 }
 async function syncRaidResponseMembers(guild) {
   let members;
-  try {
-    members = await guild.members.fetch();
-  } catch (error) {
-    console.error('Could not fetch all guild members for Raid Response sync. Check Server Members Intent in Discord Developer Portal. ' + error.message);
-    return;
-  }
+  try { members = await guild.members.fetch(); }
+  catch (error) { console.error('Could not fetch guild members for current-session Raid Response sync: ' + error.message); return; }
   const role = guild.roles.cache.find(x => x.name === 'Raid Response');
-  if (!role) {
-    console.error('Raid Response role not found; member subscription sync skipped.');
-    return;
-  }
-  const wipe = latestWipe();
+  if (!role) { console.error('Raid Response role not found; current-session sync skipped.'); return; }
+  const session = getActiveRaidSession();
   let eligible = 0, added = 0, alreadySubscribed = 0, removed = 0, failed = 0;
   for (const member of members.values()) {
     if (member.user?.bot) continue;
-    const participant = Boolean(wipe && isWipeParticipant(wipe.id, member.id));
+    const participant = Boolean(session && isRaidSessionParticipant(session.id, member.id));
     const alreadyHasRole = member.roles.cache.has(role.id);
     if (participant) eligible++;
     if (!participant && !alreadyHasRole) continue;
     try {
-      const result = await syncRaidResponseForMember(member, role, wipe?.id || null);
+      const result = await syncRaidResponseForMember(member, role, session?.id || null);
       if (result === 'added') added++;
       else if (result === 'removed') removed++;
       else if (participant) alreadySubscribed++;
-    } catch (error) {
-      failed++;
-      console.warn('Could not sync Raid Response for ' + member.user.tag + ': ' + error.message);
-    }
+    } catch (error) { failed++; console.warn('Could not sync Raid Response for ' + member.user.tag + ': ' + error.message); }
   }
-  console.log('Raid Response wipe sync complete. Active wipe: ' + (wipe?.title || 'none') + '; registered members: ' + eligible + '; added: ' + added + '; already subscribed: ' + alreadySubscribed + '; removed: ' + removed + '; failed: ' + failed + '.');
+  console.log('Raid Response current-session sync complete. Session: ' + (session ? '#' + session.id + ' on ' + session.server : 'none') + '; registered players: ' + eligible + '; added: ' + added + '; already subscribed: ' + alreadySubscribed + '; removed: ' + removed + '; failed: ' + failed + '.');
 }
 client.on(Events.GuildMemberAdd, async member => {
   try { await syncRaidResponseForMember(member); }
-  catch (error) { console.warn('Raid Response join sync failed: ' + error.message); }
-});
-client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
-  try {
-    if (isTdccMember(oldMember) !== isTdccMember(newMember) || isTdccMember(newMember)) {
-      await syncRaidResponseForMember(newMember);
-    }
-  } catch (error) {
-    console.warn('Raid Response role update sync failed: ' + error.message);
-  }
+  catch (error) { console.warn('Raid Response rejoin sync failed: ' + error.message); }
 });
 async function createRaidAlert(interaction, wipe, details, urgency, note) {
   const raidWindow = getRaidWindowState(wipe);
