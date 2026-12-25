@@ -106,6 +106,7 @@ ensureColumn('game_details', 'district', 'TEXT');
 ensureColumn('game_details', 'settlement_no', 'INTEGER');
 ensureColumn('game_details', 'tier', 'INTEGER');
 ensureColumn('raids', 'session_id', 'INTEGER');
+ensureColumn('raid_sessions', 'wipe_id', 'INTEGER');
 db.prepare("SELECT * FROM game_details WHERE settlement IS NOT NULL AND district IS NULL").all().forEach(row => {
   try {
     const parsed = normalizeSettlement(row.settlement);
@@ -154,7 +155,8 @@ const commands = [
   { name: 'raid-optout', description: 'Stop receiving Raid Response notifications' },
   { name: 'raid-history', description: 'View recent raid requests (staff only)' },
   { name: 'raid-session-start', description: 'Start a current game session (Leader/Officer)', options: [
-    { name: 'server', description: 'Current game server number or name', type: 3, required: true, max_length: 100 }
+    { name: 'server', description: 'Current game server number or name', type: 3, required: true, max_length: 100 },
+    { name: 'wipe', description: 'Wipe ID or exact title currently being played', type: 3, required: true, max_length: 100 }
   ]},
   { name: 'raid-session-end', description: 'End the current game session (Leader/Officer)' },
   { name: 'raid-session-location', description: 'Set your base location for the current game session', options: [
@@ -694,6 +696,14 @@ async function ensureGuildRoles() {
     console.log('Cargo Raid Response criado.');
   } else if (!raidRole.mentionable) {
     await raidRole.setMentionable(true, 'Permitir menção do grupo de resposta a raids TDCC');
+  }
+  let wipeParticipantRole = await findRoleByNames(guild, ['Wipe Participant']);
+  if (!wipeParticipantRole) {
+    wipeParticipantRole = await guild.roles.create({
+      name: 'Wipe Participant', color: 0x16A6B8, hoist: false, mentionable: false,
+      reason: 'Permitir acesso à categoria Conflict apenas aos confirmados no wipe atual'
+    });
+    console.log('Cargo Wipe Participant criado.');
   }
   console.log('Cargos TDCC sincronizados. Portugal PT, España ES, France FR e TDCC origin preservados.');
 }
