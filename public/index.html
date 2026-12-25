@@ -31,11 +31,12 @@
 <div class="actions" style="margin-top:16px"><button id="closeWipe" class="danger">Fechar inscrições</button><button id="reopenWipe" class="secondary">Reabrir inscrições</button><button id="refresh" class="secondary">Atualizar</button></div></div>
 </section>
 <section class="card" style="margin-top:18px"><h2>Participantes e lista de espera</h2>
-<div class="toolbar"><div class="muted" id="participantCount">A carregar jogadores…</div><input id="search" class="filter" placeholder="Pesquisar jogador, país ou settlement"><select id="filterState" class="filter"><option value="all">Todos os estados</option><option value="confirmed">Confirmados</option><option value="waiting">Lista de espera</option><option value="maybe">Talvez</option><option value="no">Não</option></select></div>
-<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Inscrição</th><th>País</th><th>Servidor</th><th>Settlement</th><th>Coord. X</th><th>Coord. Y</th><th>Cargo</th><th></th></tr></thead><tbody id="players"><tr><td colspan="9" class="muted">A carregar…</td></tr></tbody></table></div>
-<div class="muted" style="margin-top:10px">Quando alguém muda de Sim para Talvez/Não, a primeira pessoa em espera passa automaticamente para confirmada. A capacidade nunca ultrapassa 50.</div></section>
+<div class="toolbar"><div class="muted" id="participantCount">A carregar jogadores…</div><input id="search" class="filter" placeholder="Pesquisar jogador, país ou settlement"><select id="filterState" class="filter"><option value="all">Todos os estados</option><option value="confirmed">Confirmados</option><option value="waiting">Lista de espera</option><option value="maybe">Talvez</option><option value="no">Não</option><option value="details">Sem disponibilidade</option></select></div>
+<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Inscrição</th><th>País</th><th>Servidor</th><th>Distrito</th><th>Nº</th><th>Tier</th><th>Coord. X</th><th>Coord. Y</th><th>Cargo</th><th></th></tr></thead><tbody id="players"><tr><td colspan="9" class="muted">A carregar…</td></tr></tbody></table></div>
+<div class="muted" style="margin-top:10px">Cada distrito tem settlements numerados de 1 a 51. O Tier é atribuído automaticamente pelo distrito. Quem ainda não confirmou também pode registar a localização.</div></section>
 <section class="bottom-grid"><div class="card"><h2>Settlements registados</h2><div class="muted" style="margin-bottom:12px">Resumo dinâmico dos settlements indicados pelos jogadores neste wipe.</div><div id="settlements" class="settlements">Ainda sem settlements registados.</div></div>
 <div class="card"><h2>Histórico de wipes</h2><div id="history" class="history"></div></div></section>
+<section class="card" style="margin-top:18px"><h2>Progressão de settlements</h2><div class="muted" style="margin-bottom:12px">Registo de todas as mudanças de localização durante este wipe, incluindo o tier anterior e o novo.</div><div class="table-wrap"><table style="min-width:700px"><thead><tr><th>Jogador</th><th>Anterior</th><th>Atual</th><th>Alteração</th><th>Origem</th></tr></thead><tbody id="locationHistory"><tr><td colspan="5" class="muted">Ainda sem alterações registadas.</td></tr></tbody></table></div></section>
 <div class="footer">TDCC · Turma do Casco · Dados sincronizados com o bot Discord</div>
 </main>
 <script>
@@ -55,6 +56,7 @@ function date(v){if(!v)return "—";return new Date(v).toLocaleString("pt-PT",{d
 function stateLabel(p){
   if(p.state==="confirmed")return "<span class=\"state confirmed\">CONFIRMADO #"+p.seatPosition+"</span>";
   if(p.state==="waiting")return "<span class=\"state waiting\">ESPERA #"+p.waitPosition+"</span>";
+  if(p.state==="details")return "<span class=\"state maybe\">SEM INSCRIÇÃO</span>";
   if(p.vote==="maybe")return "<span class=\"state maybe\">TALVEZ</span>";
   return "<span class=\"state no\">NÃO</span>";
 }
