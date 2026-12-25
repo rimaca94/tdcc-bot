@@ -1310,48 +1310,34 @@ async function ensureClanApplicationInfrastructure(guild) {
 async function logNewGuildMember(member) {
   if (member.user?.bot) return;
   const pendingRole = member.guild.roles.cache.find(role => role.name === 'TDCC Pending');
-  const recruitRole = member.guild.roles.cache.find(role => (rankAliases['🐣 Recruta'] || ['🐣 Recruta', 'Recruta']).includes(role.name));
-  const tdccRole = member.guild.roles.cache.find(role => role.name === clanMemberRoleName || role.name === '🐢 TDCC');
   const existing = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(member.id);
-  const alreadyApproved = existing?.status === 'approved';
-  if (alreadyApproved && recruitRole && tdccRole) {
-    await member.roles.add([tdccRole, recruitRole], 'Restore TDCC and Recruit roles for a previously approved returning member');
-    if (pendingRole && member.roles.cache.has(pendingRole.id)) await member.roles.remove(pendingRole, 'Previously approved TDCC member rejoined');
-    if (existing.country && existing.country !== 'Other') {
-      const knownCountry = applicationCountries.some(item => item.value === existing.country && item.value !== 'Other');
-      if (knownCountry) {
-        const countryRole = await ensureApplicationCountryRole(member.guild, existing.country);
-        if (!member.roles.cache.has(countryRole.id)) await member.roles.add(countryRole, 'Restore approved TDCC country tag');
-      } else {
-        const request = db.prepare("SELECT role_id FROM country_role_requests WHERE user_id=? AND country_name=? AND status='approved' ORDER BY id DESC LIMIT 1").get(member.id, existing.country);
-        const countryRole = request?.role_id ? member.guild.roles.cache.get(request.role_id) : null;
-        if (countryRole && !member.roles.cache.has(countryRole.id)) await member.roles.add(countryRole, 'Restore approved custom TDCC country tag');
-      }
-    }
-  } else if (pendingRole && !member.roles.cache.has(pendingRole.id)) {
-    await member.roles.add(pendingRole, 'Restrict new members to the TDCC application form until approved');
+
+  // Every GuildMemberAdd is treated as a fresh entry. No previous approval restores access.
+  if (pendingRole && !member.roles.cache.has(pendingRole.id)) {
+    await member.roles.add(pendingRole, 'Require a fresh TDCC application and approval after joining the Discord server');
   }
   const { arrivals } = getClanApplicationChannels(member.guild);
-  if (!arrivals) { console.error('New member joined but the private arrivals channel was not found.'); return; }
   const now = new Date().toISOString();
   const statusText = existing?.status === 'left_server'
     ? 'Returned after leaving Discord · a new application and approval are required'
-    : alreadyApproved
-      ? 'Previously approved member rejoined'
-      : existing?.status === 'revoked'
-        ? 'Previously expelled member rejoined · fresh application required'
-        : 'Waiting for clan application';
-  const embed = new EmbedBuilder().setColor(alreadyApproved ? 0x2ECC71 : 0xD99B43)
-    .setTitle('👋 New Discord member joined')
-    .setDescription('**Member:** ' + member.user.tag + ' (' + member + ')\\n**User ID:** `' + member.id + '`\\n**Joined:** ' + formatRaidDate(now) + '\\n**Status:** ' + statusText)
-    .setFooter({ text: 'TDCC · Arrivals' });
-  const message = await arrivals.send({ embeds: [embed] });
+    : existing?.status === 'approved' || existing?.status === 'revoked'
+      ? 'Returning member · a new application and approval are required'
+      : 'Waiting for clan application';
+  if (!arrivals) { console.error('New member joined but the private arrivals channel was not found.'); }
+  let message = null;
+  if (arrivals) {
+    const embed = new EmbedBuilder().setColor(0xD99B43)
+      .setTitle('👋 New Discord member joined')
+      .setDescription('**Member:** ' + member.user.tag + ' (' + member + ')\\n**User ID:** `' + member.id + '`\\n**Joined:** ' + formatRaidDate(now) + '\\n**Status:** ' + statusText)
+      .setFooter({ text: 'TDCC · Arrivals' });
+    message = await arrivals.send({ embeds: [embed] });
+  }
   db.prepare(`INSERT INTO clan_applications(user_id,discord_username,status,joined_at,arrival_message_id)
     VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET discord_username=excluded.discord_username,
-    status=CASE WHEN clan_applications.status IN ('approved','revoked') THEN clan_applications.status ELSE 'awaiting_form' END,
+    status=CASE WHEN clan_applications.status='revoked' THEN 'revoked' ELSE 'awaiting_form' END,
     joined_at=excluded.joined_at,arrival_message_id=excluded.arrival_message_id,application_message_id=NULL,left_at=NULL,leave_message_id=NULL`)
-    .run(member.id, member.user.tag, alreadyApproved ? 'approved' : 'awaiting_form', now, message.id);
-  console.log('New member logged in arrivals: ' + member.user.tag + '; approved returning member: ' + alreadyApproved + '.');
+    .run(member.id, member.user.tag, 'awaiting_form', now, message?.id || null);
+  console.log('New member logged in arrivals: ' + member.user.tag + '; fresh application required on every entry.');
 }
 async function logDepartingGuildMember(member) {
   if (member.user?.bot) return;
@@ -1371,7 +1357,7 @@ async function logDepartingGuildMember(member) {
   db.prepare(`INSERT INTO clan_applications(user_id,discord_username,status,left_at,application_message_id)
     VALUES(?,?,'left_server',?,NULL)
     ON CONFLICT(user_id) DO UPDATE SET discord_username=excluded.discord_username,
-      status='left_server',left_at=excluded.left_at,application_message_id=NULL`)
+      status='left_server',left_at=excluded.left_at,application_message_id=NULL,leave_message_id=NULL`)
     .run(member.id, member.user?.tag || member.id, leftAt);
 
   const activeSession = getActiveRaidSession();
