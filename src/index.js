@@ -123,6 +123,7 @@ ensureColumn('game_details', 'settlement_no', 'INTEGER');
 ensureColumn('game_details', 'tier', 'INTEGER');
 ensureColumn('raids', 'session_id', 'INTEGER');
 ensureColumn('raid_sessions', 'wipe_id', 'INTEGER');
+ensureColumn('raid_sessions', 'planned_end_at', 'TEXT');
 ensureColumn('clan_applications', 'country', 'TEXT');
 ensureColumn('clan_applications', 'language', 'TEXT');
 ensureColumn('clan_applications', 'rob_run_id', 'TEXT');
@@ -184,7 +185,9 @@ const commands = [
   { name: 'raid-history', description: 'View recent raid requests (staff only)' },
   { name: 'raid-session-start', description: 'Start a current game session (Leader/Officer)', options: [
     { name: 'server', description: 'Current game server number or name', type: 3, required: true, max_length: 100 },
-    { name: 'wipe', description: 'Wipe ID or exact title currently being played', type: 3, required: true, max_length: 100 }
+    { name: 'wipe', description: 'Wipe ID or exact title currently being played', type: 3, required: true, max_length: 100 },
+    { name: 'inicio', description: 'Optional start date/time in ISO 8601 with timezone (e.g. 2026-12-21T00:00:00Z)', type: 3, required: false, max_length: 40 },
+    { name: 'fim', description: 'Optional planned end date/time in ISO 8601 with timezone (e.g. 2026-12-27T23:59:00Z)', type: 3, required: false, max_length: 40 }
   ]},
   { name: 'raid-session-end', description: 'End the current game session (Leader/Officer)' },
   { name: 'raid-session-location', description: 'Set your base location for the current game session', options: [
@@ -360,6 +363,8 @@ function raidPanelEmbed(session, participantCount) {
   const description = session
     ? '**Current game session is active.**\n**Server:** ' + session.server +
       '\n**Selected wipe:** ' + (session.wipe_title || ('#' + session.wipe_id)) +
+      (session.started_at ? '\n**Started:** ' + formatRaidDate(session.started_at) : '') +
+      (session.planned_end_at ? '\n**Planned end:** ' + formatRaidDate(session.planned_end_at) : '') +
       '\n**Confirmed players with Conflict access:** ' + participantCount +
       '\n\nAll confirmed participants in this selected wipe are added automatically. The next wipe registration list does not change this session.'
     : '**No current game session is active.**\nA Leader or Officer must start one with /raid-session-start, selecting the wipe currently being played and entering its server.';
@@ -1163,6 +1168,7 @@ function serverInfoEmbed(kind) {
     return new EmbedBuilder().setColor(0x16A6B8).setTitle('🟢 SERVER ATUAL')
       .setDescription('**Server:** `' + session.server + '`\\n**Wipe:** ' + (session.wipe_title || ('#' + session.wipe_id)) +
         '\\n**Iniciado em:** ' + formatRaidDate(session.started_at) +
+        (session.planned_end_at ? '\\n**Termina em:** ' + formatRaidDate(session.planned_end_at) : '') +
         '\\n**Definido por:** <@' + session.started_by + '>')
       .setFooter({ text: 'TDCC · Atualizado automaticamente quando a sessão atual é iniciada ou terminada' });
   }
@@ -1890,7 +1896,7 @@ async function handleCommand(i) {
       '• /wipe-server e /wipe-settlement — atualizam os teus dados de jogo.\n' +
       '• /wipe-status e /wipe-list — mostram vagas e lista de espera.\n' +
       '• /tdcc-dashboard — apresenta o link do painel privado.\n' +
-      '• /raid-session-start — Leaders/Officers start the current session, automatically updating #server-atual.\n' +
+      '• /raid-session-start — define o server atual, o wipe e as datas opcionais de início/fim; atualiza #server-atual automaticamente.\n' +
       '• /server-next — define o próximo server; atualiza #proximo-server.\n' +
       '• /server-next-clear — limpa a informação do próximo server.\n' +
       '• All Confirmed players (Yes, within the 50-player capacity) in that wipe automatically receive Conflict access. Waiting list, Maybe and No are not included.\n' +
@@ -1942,6 +1948,24 @@ async function handleCommand(i) {
     if (existing) return i.reply({ ephemeral: true, content: 'A game session is already active on server ' + existing.server + '. End it with /raid-session-end before starting another.' });
     const server = i.options.getString('server').trim();
     const wipeInput = i.options.getString('wipe').trim();
+    const startInput = i.options.getString('inicio');
+    const endInput = i.options.getString('fim');
+    const parseIsoDate = (value, label) => {
+      if (!value) return null;
+      if (!/(Z|[+-]\\d{2}:\\d{2})$/i.test(value)) throw new Error(label + ' must include a timezone, e.g. 2026-12-27T23:59:00Z.');
+      const parsed = new Date(value);
+      if (!Number.isFinite(parsed.getTime())) throw new Error(label + ' is not a valid date/time.');
+      return parsed;
+    };
+    let startedAt;
+    let plannedEndAt;
+    try {
+      startedAt = parseIsoDate(startInput, 'Start date') || new Date();
+      plannedEndAt = parseIsoDate(endInput, 'Planned end date');
+      if (plannedEndAt && plannedEndAt <= startedAt) throw new Error('The planned end must be after the start date.');
+    } catch (error) {
+      return i.reply({ ephemeral: true, content: error.message });
+    }
     const selectedWipe = /^\d+$/.test(wipeInput)
       ? getWipe(Number(wipeInput))
       : db.prepare('SELECT * FROM wipes WHERE title=? ORDER BY id DESC LIMIT 1').get(wipeInput);
@@ -1950,7 +1974,8 @@ async function handleCommand(i) {
       const list = available.length ? available.map(w => '#' + w.id + ' — ' + w.title + ' (' + w.status + ')').join('\n') : 'No wipes found.';
       return i.reply({ ephemeral: true, content: 'Wipe not found. Enter its exact title or ID. Available wipes:\n' + list });
     }
-    const result = db.prepare("INSERT INTO raid_sessions(server,wipe_id,started_by,status) VALUES(?,?,?,'active')").run(server, selectedWipe.id, i.user.id);
+    const result = db.prepare("INSERT INTO raid_sessions(server,wipe_id,started_by,started_at,planned_end_at,status) VALUES(?,?,?,?,?,'active')")
+      .run(server, selectedWipe.id, i.user.id, startedAt.toISOString(), plannedEndAt ? plannedEndAt.toISOString() : null);
     const scheduledNextServer = getBotSetting('next_game_server');
     if (scheduledNextServer && scheduledNextServer.toLowerCase() === server.toLowerCase()) {
       db.prepare("DELETE FROM bot_settings WHERE key IN ('next_game_server','next_game_server_updated_by','next_game_server_updated_at')").run();
@@ -1961,7 +1986,9 @@ async function handleCommand(i) {
     await ensureTdccRooms(i.guild);
     await ensureRaidPanel(i.guild);
     await refreshServerInfoPanels(i.guild);
-    return i.reply({ content: '🎮 **Current game session started.** Server: **' + server + '**\nSelected wipe: **' + selectedWipe.title + '**\n**' + imported + ' confirmed participants** automatically received Conflict access and Raid Response notifications (unless opted out). #server-atual was updated automatically; the next server remains separate.' });
+    return i.reply({ content: '🎮 **Current game session started.** Server: **' + server + '**\nSelected wipe: **' + selectedWipe.title + '**\n**Início:** ' + formatRaidDate(startedAt.toISOString()) +
+      (plannedEndAt ? '\n**Fim previsto:** ' + formatRaidDate(plannedEndAt.toISOString()) : '') +
+      '\n**' + imported + ' confirmed participants** automatically received Conflict access and Raid Response notifications (unless opted out). #server-atual was updated automatically; the next server remains separate.' });
   }
 
   if (cmd === 'raid-session-end') {
