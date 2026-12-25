@@ -824,6 +824,7 @@ async function ensureTdccRooms(guild) {
   await guild.channels.fetch();
 
   const everyone = guild.roles.everyone;
+  const wipeParticipantRole = guild.roles.cache.find(role => role.name === 'Wipe Participant') || null;
   const botRoles = me.roles.cache.filter(role => role.id !== everyone.id);
   const botRoleIds = new Set(botRoles.map(role => role.id));
   const memberRoles = [];
@@ -835,8 +836,8 @@ async function ensureTdccRooms(guild) {
       seenRoleIds.add(role.id);
     }
   }
-  if (!memberRoles.length) {
-    console.error('Nenhuma tag de membro TDCC encontrada; salas não criadas para evitar exposição pública.');
+  if (!memberRoles.length && !wipeParticipantRole) {
+    console.error('Nenhuma função de acesso TDCC encontrada; salas não configuradas para evitar exposição pública.');
     return;
   }
 
@@ -866,7 +867,12 @@ async function ensureTdccRooms(guild) {
       ...(group.kind === 'operations' ? { Connect: false } : {})
     }, 'Bloquear visibilidade e ligação de membros sem tag TDCC');
 
-    for (const role of memberRoles) {
+    const isConflictGroup = group.category.toLowerCase() === 'conflict';
+    const categoryAccessRoles = new Map([
+      ...(isConflictGroup ? (wipeParticipantRole ? [wipeParticipantRole] : []) : memberRoles),
+      ...staffRoles.values()
+    ].map(role => [role.id, role]));
+    for (const role of categoryAccessRoles.values()) {
       const isStaff = staffRoleIds.has(role.id);
       const permissions = { ViewChannel: true, ReadMessageHistory: true };
       if (group.kind === 'operations') {
@@ -931,7 +937,7 @@ async function ensureTdccRooms(guild) {
         await channel.permissionOverwrites.set([], 'Configurar canal de alertas TDCC como leitura');
         await channel.permissionOverwrites.edit(everyone, { ViewChannel: false },
           'Ocultar alertas de raid a membros sem tag TDCC');
-        const accessRoles = new Map([...memberRoles, ...staffRoles.values(), ...botRoles.values()].map(role => [role.id, role]));
+        const accessRoles = new Map([...categoryAccessRoles.values(), ...botRoles.values()].map(role => [role.id, role]));
         for (const role of accessRoles.values()) {
           const isStaff = staffRoleIds.has(role.id);
           const isBot = botRoleIds.has(role.id);
@@ -949,7 +955,7 @@ async function ensureTdccRooms(guild) {
   console.log('Salas TDCC configuradas. Categorias criadas: ' + createdCategories +
     '; canais criados: ' + createdChannels + '; canais reorganizados: ' + movedChannels +
     '; canais sincronizados com a categoria: ' + syncedChannels +
-    '; tags autorizadas: ' + memberRoles.length + '.');
+    '; tags gerais: ' + memberRoles.length + '; acesso Conflict: ' + (wipeParticipantRole ? 'Wipe Participant' : 'indisponível') + '.');
 }
 async function enforceInvitePolicy(guild) {
   const me = await guild.members.fetchMe();
