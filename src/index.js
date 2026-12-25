@@ -1011,6 +1011,126 @@ async function ensureTdccRooms(guild) {
     '; tags gerais: ' + memberRoles.length + '; acesso Conflict: ' + (wipeParticipantRole ? 'Wipe Participant' : 'indisponível') +
     '; categoria OG: ' + (ogCategory && ogRole ? 'secured for ' + ogRole.name : 'not found') + '.');
 }
+function normalizeChannelName(value) {
+  return String(value || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase();
+}
+function isCrownAdmin(member) {
+  if (!member) return false;
+  if (member.id === member.guild.ownerId || member.permissions.has(PermissionFlagsBits.Administrator)) return true;
+  return member.roles.cache.some(role => leaderNames.includes(role.name) || role.name.includes('👑'));
+}
+function getClanApplicationChannels(guild) {
+  const savedArrivals = db.prepare("SELECT value FROM bot_settings WHERE key='clan_arrivals_channel_id'").get()?.value;
+  const savedApplication = db.prepare("SELECT value FROM bot_settings WHERE key='clan_application_channel_id'").get()?.value;
+  const arrivals = (savedArrivals && guild.channels.cache.get(savedArrivals)) ||
+    guild.channels.cache.find(ch => ch.type === ChannelType.GuildText && normalizeChannelName(ch.name).includes('chegada')) || null;
+  const application = (savedApplication && guild.channels.cache.get(savedApplication)) ||
+    guild.channels.cache.find(ch => ch.type === ChannelType.GuildText && (normalizeChannelName(ch.name).includes('candidatura') || normalizeChannelName(ch.name).includes('apply'))) || null;
+  return { arrivals, application };
+}
+function clanApplicationPanelEmbed() {
+  return new EmbedBuilder()
+    .setColor(0x16A6B8)
+    .setTitle('🐢 Join Turma do Casco (TDCC)')
+    .setDescription('Welcome to the TDCC Discord! To request access to the clan, complete the application form below.\\n\\nUntil your application is reviewed, this is the only channel available to you. A Leader/admin will review your answers and approve or decline your request.')
+    .addFields(
+      { name: 'Before you apply', value: 'Please use your real in-game username and answer the questions honestly. You will receive a notification when your application has been reviewed.', inline: false },
+      { name: 'What happens next?', value: 'A member of the TDCC leadership team will review your application. If accepted, you will receive the Recruit role and access to the clan server.', inline: false }
+    )
+    .setFooter({ text: 'TDCC · Clan recruitment' });
+}
+async function ensureClanApplicationInfrastructure(guild) {
+  await guild.roles.fetch();
+  await guild.channels.fetch();
+  const me = await guild.members.fetchMe();
+  if (!me.permissions.has(PermissionFlagsBits.ManageChannels) || !me.permissions.has(PermissionFlagsBits.ManageRoles)) {
+    console.error('Clan applications: TDCC Bot needs Manage Channels and Manage Roles.');
+    return;
+  }
+  const pendingRole = guild.roles.cache.find(role => role.name === 'TDCC Pending');
+  if (!pendingRole) { console.error('Clan applications: TDCC Pending role not found.'); return; }
+  let { arrivals, application } = getClanApplicationChannels(guild);
+  if (!arrivals) {
+    arrivals = await guild.channels.create({ name: '🛬・chegadas', type: ChannelType.GuildText, reason: 'Canal privado de registo de novas entradas TDCC' });
+    console.log('Created private arrivals channel.');
+  }
+  if (!application) {
+    application = await guild.channels.create({ name: '📝・candidatura', type: ChannelType.GuildText, reason: 'Canal exclusivo para candidaturas de novos membros TDCC' });
+    console.log('Created private clan application channel.');
+  }
+  if (arrivals.parentId) await arrivals.setParent(null, { lockPermissions: false, reason: 'Keep arrivals as a dedicated private staff channel' });
+  if (application.parentId) await application.setParent(null, { lockPermissions: false, reason: 'Keep clan application channel outside member categories' });
+  db.prepare("INSERT INTO bot_settings(key,value) VALUES('clan_arrivals_channel_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").run(arrivals.id);
+  db.prepare("INSERT INTO bot_settings(key,value) VALUES('clan_application_channel_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").run(application.id);
+  const staffRoles = guild.roles.cache.filter(role => leaderNames.includes(role.name) || role.name.includes('👑') || role.permissions.has(PermissionFlagsBits.Administrator));
+  const botRoles = me.roles.cache.filter(role => role.id !== guild.roles.everyone.id);
+  // Pending members are denied in every existing category/channel. The application room is the single exception.
+  for (const channel of guild.channels.cache.values()) {
+    if (channel.id === application.id) continue;
+    if (!channel.permissionOverwrites) continue;
+    await channel.permissionOverwrites.edit(pendingRole, { ViewChannel: false, Connect: false, SendMessages: false },
+      'Hide all server areas from unapproved TDCC applicants');
+  }
+  await application.permissionOverwrites.set([], 'Configure the single channel visible to unapproved applicants');
+  await application.permissionOverwrites.edit(guild.roles.everyone, { ViewChannel: false, SendMessages: false }, 'Hide application room from regular members');
+  await application.permissionOverwrites.edit(pendingRole, { ViewChannel: true, ReadMessageHistory: true, SendMessages: false, AddReactions: false }, 'Allow pending applicants to view and use the application button only');
+  for (const role of staffRoles.values()) await application.permissionOverwrites.edit(role, { ViewChannel: true, ReadMessageHistory: true, SendMessages: true, ManageMessages: true }, 'Allow crown admins to inspect the application panel');
+  for (const role of botRoles.values()) await application.permissionOverwrites.edit(role, { ViewChannel: true, ReadMessageHistory: true, SendMessages: true, EmbedLinks: true, ManageMessages: true }, 'Allow TDCC Bot to manage applications');
+  await arrivals.permissionOverwrites.set([], 'Configure arrivals as a private crown-admin review channel');
+  await arrivals.permissionOverwrites.edit(guild.roles.everyone, { ViewChannel: false, SendMessages: false }, 'Hide new-member arrivals from regular members');
+  await arrivals.permissionOverwrites.edit(pendingRole, { ViewChannel: false, SendMessages: false }, 'Keep arrivals private from applicants');
+  for (const role of staffRoles.values()) await arrivals.permissionOverwrites.edit(role, { ViewChannel: true, ReadMessageHistory: true, SendMessages: true, EmbedLinks: true, AttachFiles: true, ManageMessages: true }, 'Allow crown admins to review new members');
+  for (const role of botRoles.values()) await arrivals.permissionOverwrites.edit(role, { ViewChannel: true, ReadMessageHistory: true, SendMessages: true, EmbedLinks: true, AttachFiles: true, ManageMessages: true }, 'Allow TDCC Bot to log arrivals and applications');
+  const savedPanelId = db.prepare("SELECT value FROM bot_settings WHERE key='clan_application_panel_message_id'").get()?.value;
+  let panel = savedPanelId ? await application.messages.fetch(savedPanelId).catch(() => null) : null;
+  const payload = { embeds: [clanApplicationPanelEmbed()], components: [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('tdcc_apply_open').setLabel('Apply to join TDCC').setEmoji('📝').setStyle(ButtonStyle.Primary)
+  )] };
+  if (panel) await panel.edit(payload);
+  else {
+    panel = await application.send(payload);
+    db.prepare("INSERT INTO bot_settings(key,value) VALUES('clan_application_panel_message_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").run(panel.id);
+  }
+  if (!panel.pinned) await panel.pin('Keep the TDCC clan application form available to new members');
+  console.log('Clan application access configured. Applicants can view only #' + application.name + '; arrivals are logged privately in #' + arrivals.name + '.');
+}
+async function logNewGuildMember(member) {
+  if (member.user?.bot) return;
+  const pendingRole = member.guild.roles.cache.find(role => role.name === 'TDCC Pending');
+  const recruitRole = member.guild.roles.cache.find(role => (rankAliases['🐣 Recruta'] || ['🐣 Recruta', 'Recruta']).includes(role.name));
+  const existing = db.prepare('SELECT status FROM clan_applications WHERE user_id=?').get(member.id);
+  const alreadyApproved = existing?.status === 'approved';
+  if (alreadyApproved && recruitRole) {
+    await member.roles.add(recruitRole, 'Restore TDCC membership for a previously approved returning member');
+    if (pendingRole && member.roles.cache.has(pendingRole.id)) await member.roles.remove(pendingRole, 'Previously approved TDCC member rejoined');
+  } else if (pendingRole && !member.roles.cache.has(pendingRole.id)) {
+    await member.roles.add(pendingRole, 'Restrict new members to the TDCC application form until approved');
+  }
+  const { arrivals } = getClanApplicationChannels(member.guild);
+  if (!arrivals) { console.error('New member joined but the private arrivals channel was not found.'); return; }
+  const now = new Date().toISOString();
+  const statusText = alreadyApproved ? 'Previously approved member rejoined' : 'Waiting for clan application';
+  const embed = new EmbedBuilder().setColor(alreadyApproved ? 0x2ECC71 : 0xD99B43)
+    .setTitle('👋 New Discord member joined')
+    .setDescription('**Member:** ' + member.user.tag + ' (' + member + ')\\n**User ID:** `' + member.id + '`\\n**Joined:** ' + formatRaidDate(now) + '\\n**Status:** ' + statusText)
+    .setFooter({ text: 'TDCC · Arrivals' });
+  const message = await arrivals.send({ embeds: [embed] });
+  db.prepare(`INSERT INTO clan_applications(user_id,discord_username,status,joined_at,arrival_message_id)
+    VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET discord_username=excluded.discord_username,
+    status=CASE WHEN clan_applications.status='approved' THEN 'approved' ELSE 'awaiting_form' END,
+    joined_at=excluded.joined_at,arrival_message_id=excluded.arrival_message_id,application_message_id=NULL`)
+    .run(member.id, member.user.tag, alreadyApproved ? 'approved' : 'awaiting_form', now, message.id);
+  console.log('New member logged in arrivals: ' + member.user.tag + '; approved returning member: ' + alreadyApproved + '.');
+}
+async function applyPendingGateToNewChannel(channel) {
+  if (!channel.guild || !channel.permissionOverwrites) return;
+  if (channel.type === ChannelType.GuildText && normalizeChannelName(channel.name).includes('candidatura')) return;
+  const pendingRole = channel.guild.roles.cache.find(role => role.name === 'TDCC Pending');
+  if (!pendingRole) return;
+  try { await channel.permissionOverwrites.edit(pendingRole, { ViewChannel: false, Connect: false, SendMessages: false }, 'Hide newly created channels from unapproved TDCC applicants'); }
+  catch (error) { console.warn('Could not apply TDCC Pending gate to new channel ' + channel.name + ': ' + error.message); }
+}
+client.on(Events.ChannelCreate, applyPendingGateToNewChannel);
 async function enforceInvitePolicy(guild) {
   const me = await guild.members.fetchMe();
   const canManageRoles = me.permissions.has(PermissionFlagsBits.ManageRoles);
