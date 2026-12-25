@@ -96,6 +96,7 @@ db.exec([
   'CREATE INDEX IF NOT EXISTS idx_raids_requester_status ON raids(requester_id,status)',
   "CREATE TABLE IF NOT EXISTS raid_responses (raid_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, response TEXT NOT NULL CHECK(response IN ('helping','unavailable')), updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(raid_id,user_id), FOREIGN KEY(raid_id) REFERENCES raids(id) ON DELETE CASCADE)",
   'CREATE TABLE IF NOT EXISTS raid_preferences (user_id TEXT PRIMARY KEY, opted_out INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
+  "CREATE TABLE IF NOT EXISTS clan_applications (user_id TEXT PRIMARY KEY, discord_username TEXT NOT NULL, game_username TEXT, experience TEXT, motivation TEXT, availability TEXT, status TEXT NOT NULL DEFAULT 'awaiting_form', joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, submitted_at TEXT, reviewed_at TEXT, reviewed_by TEXT, arrival_message_id TEXT, application_message_id TEXT)",
   'INSERT OR IGNORE INTO profiles(user_id,username,country) SELECT v.user_id,v.username,v.country FROM votes v WHERE v.rowid IN (SELECT MAX(rowid) FROM votes GROUP BY user_id)',
   'INSERT OR IGNORE INTO game_details(wipe_id,user_id,username,server,settlement,coord_x,coord_y,updated_at) SELECT wipe_id,user_id,username,server,settlement,coord_x,coord_y,COALESCE(updated_at,joined_at) FROM votes WHERE server IS NOT NULL OR settlement IS NOT NULL OR coord_x IS NOT NULL OR coord_y IS NOT NULL',
   "UPDATE votes SET yes_since=COALESCE(yes_since,joined_at),updated_at=COALESCE(updated_at,joined_at) WHERE vote='yes'",
@@ -757,6 +758,14 @@ async function ensureGuildRoles() {
       reason: 'Permitir acesso à categoria Conflict apenas aos confirmados no wipe atual'
     });
     console.log('Cargo Wipe Participant criado.');
+  }
+  let pendingRole = await findRoleByNames(guild, ['TDCC Pending']);
+  if (!pendingRole) {
+    pendingRole = await guild.roles.create({
+      name: 'TDCC Pending', color: 0x7F8C8D, hoist: false, mentionable: false,
+      reason: 'Restringir novos membros ao formulário de candidatura até aprovação'
+    });
+    console.log('Cargo TDCC Pending criado.');
   }
   console.log('Cargos TDCC sincronizados. Portugal PT, España ES, France FR e TDCC origin preservados.');
 }
