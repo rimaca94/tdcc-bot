@@ -634,6 +634,8 @@ async function ensureTdccRooms(guild) {
   await guild.channels.fetch();
 
   const everyone = guild.roles.everyone;
+  const botRoles = me.roles.cache.filter(role => role.id !== everyone.id);
+  const botRoleIds = new Set(botRoles.map(role => role.id));
   const memberRoles = [];
   const seenRoleIds = new Set();
   for (const alias of tdccRoomMembershipAliases) {
@@ -694,6 +696,20 @@ async function ensureTdccRooms(guild) {
       await category.permissionOverwrites.edit(role, permissions,
         'Permitir acesso reservado a membros TDCC');
     }
+    for (const role of botRoles.values()) {
+      const botPermissions = {
+        ViewChannel: true, ReadMessageHistory: true, SendMessages: true,
+        AttachFiles: true, EmbedLinks: true, ManageMessages: true
+      };
+      if (group.kind === 'operations') {
+        botPermissions.Connect = true;
+        botPermissions.Speak = true;
+        botPermissions.UseVAD = true;
+        botPermissions.Stream = true;
+      }
+      await category.permissionOverwrites.edit(role, botPermissions,
+        'Permitir ao bot TDCC gerir as suas salas privadas');
+    }
 
     for (const spec of group.channels) {
       let channel = guild.channels.cache.find(ch => ch.name === spec.name && ch.type === spec.type);
@@ -725,11 +741,12 @@ async function ensureTdccRooms(guild) {
         await channel.permissionOverwrites.set([], 'Configurar canal de alertas TDCC como leitura');
         await channel.permissionOverwrites.edit(everyone, { ViewChannel: false },
           'Ocultar alertas de raid a membros sem tag TDCC');
-        const accessRoles = new Map([...memberRoles, ...staffRoles.values()].map(role => [role.id, role]));
+        const accessRoles = new Map([...memberRoles, ...staffRoles.values(), ...botRoles.values()].map(role => [role.id, role]));
         for (const role of accessRoles.values()) {
           const isStaff = staffRoleIds.has(role.id);
-          const permissions = { ViewChannel: true, ReadMessageHistory: true, SendMessages: isStaff };
-          if (isStaff) permissions.ManageMessages = true;
+          const isBot = botRoleIds.has(role.id);
+          const permissions = { ViewChannel: true, ReadMessageHistory: true, SendMessages: isStaff || isBot };
+          if (isStaff || isBot) permissions.ManageMessages = true;
           await channel.permissionOverwrites.edit(role, permissions,
             'Permissões específicas do canal de alertas TDCC');
         }
