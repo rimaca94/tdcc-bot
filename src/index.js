@@ -148,7 +148,15 @@ client.once(Events.ClientReady, async c => {
    console.error('Não foi possível criar cargos: falta a permissão Manage Roles no servidor.');
    return;
   }
-  for (const spec of roleSpecs) {
+  // Remove country roles that duplicated the server's existing country tags.
+  for (const duplicateName of ['🇵🇹 Portugal', '🇪🇸 Espanha']) {
+   const duplicate = guild.roles.cache.find(role => role.name === duplicateName);
+   if (duplicate) {
+    await duplicate.delete('Remover cargo de país duplicado; já existe tag equivalente no servidor');
+    console.log('Cargo duplicado removido: '+duplicateName);
+   }
+  }
+  for (const spec of roleSpecs.filter(x => !['🇵🇹 Portugal', '🇪🇸 Espanha'].includes(x.name))) {
    if (!guild.roles.cache.some(role => role.name === spec.name)) {
     await guild.roles.create({
      name:spec.name, color:spec.color, hoist:spec.hoist,
