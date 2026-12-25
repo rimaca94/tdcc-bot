@@ -758,6 +758,14 @@ async function ensureGuildRoles() {
       console.log('Cargo atualizado: ' + previousName + ' → ' + spec.name);
     }
   }
+  let tdccMemberRole = await findRoleByNames(guild, [clanMemberRoleName, '🐢 TDCC']);
+  if (!tdccMemberRole) {
+    tdccMemberRole = await guild.roles.create({
+      name: clanMemberRoleName, color: 0x16A6B8, hoist: false, mentionable: false,
+      reason: 'Identificar membros aceites oficialmente na Turma do Casco'
+    });
+    console.log('Cargo geral TDCC criado.');
+  }
   const originRole = guild.roles.cache.find(role => role.name.toLowerCase().includes('tdcc origin')) || null;
   const mistakenOgRole = await findRoleByNames(guild, ['OG']);
   if (mistakenOgRole) {
@@ -1069,10 +1077,10 @@ function clanApplicationPanelEmbed() {
   return new EmbedBuilder()
     .setColor(0x16A6B8)
     .setTitle('🐢 Join Turma do Casco (TDCC)')
-    .setDescription('Welcome to the TDCC Discord! To request access to the clan, complete the application form below.\\n\\nChoose your country using its flag and select the language you prefer. If your country is not listed, choose Other and enter its name; a crown admin will review the request to create a new country tag.\\n\\nUntil your application is approved, this is the only channel available to you.')
+    .setDescription('Welcome to the TDCC Discord! To request access to the clan, complete the application form below.\\n\\nChoose your country using its flag. If your country is not listed, choose Other and enter its name; a crown admin will review the request to create a new country tag.\\n\\nUntil your application is approved, this is the only channel available to you.')
     .addFields(
-      { name: 'Before you apply', value: 'Please use your real in-game username and answer the questions honestly. You will receive a notification when your application has been reviewed.', inline: false },
-      { name: 'What happens next?', value: 'A member of the TDCC leadership team will review your application. If accepted, you will receive the Recruit role and access to the clan server.', inline: false }
+      { name: 'Before you apply', value: 'Enter your RoB Run player ID (not your Discord ID) and tell us a little about yourself.', inline: false },
+      { name: 'What happens next?', value: 'A crown admin reviews your application. If accepted, you receive the TDCC and Recruit roles and access to the clan server.', inline: false }
     )
     .setFooter({ text: 'TDCC · Clan recruitment' });
 }
@@ -1091,11 +1099,9 @@ function clanApplicationReviewEmbed(application, status = 'pending', reviewer = 
     .setTitle(title)
     .setDescription('**Applicant:** <@' + application.user_id + '> (' + application.discord_username + ')\\n**Discord ID:** `' + application.user_id + '`')
     .addFields(
-      { name: 'Rob Run username', value: application.game_username || '—', inline: true },
+      { name: 'RoB Run player ID', value: application.rob_run_id || application.game_username || '—', inline: true },
       { name: 'Country', value: countryLabel(application.country), inline: true },
-      { name: 'Preferred language', value: application.language || 'Not provided', inline: true },
-      { name: 'About the applicant', value: application.experience || application.motivation || '—', inline: false },
-      { name: 'Availability / timezone', value: application.availability || 'Included in the answer above', inline: false }
+      { name: 'About the applicant', value: application.experience || '—', inline: false }
     )
     .setFooter({ text: status === 'pending' ? 'TDCC · Waiting for a crown admin decision' : 'TDCC · Reviewed by ' + (reviewer || 'admin') });
 }
