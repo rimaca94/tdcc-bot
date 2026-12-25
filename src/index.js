@@ -165,6 +165,9 @@ const commands = [
   { name: 'wipe-reopen', description: 'Reabrir inscrições (Líder/Officer)' },
   { name: 'tdcc-painel', description: 'Publicar ou atualizar painel de inscrição' },
   { name: 'tdcc-dashboard', description: 'Ver o link do dashboard privado' },
+  { name: 'tdcc-revoke', description: 'Revoke a TDCC member approval; they must apply again', options: [
+    { name: 'member', description: 'Member whose TDCC approval should be revoked', type: 6, required: true }
+  ]},
   { name: 'raid', description: 'Request reinforcements because your base is being raided', options: [
     { name: 'urgency', description: 'Priority of the request', type: 3, required: false, choices: [
       { name: '🚨 Urgent', value: 'urgent' }, { name: 'Normal', value: 'normal' }
@@ -1091,6 +1094,61 @@ function hasClanMembershipRole(member) {
 }
 function canApplyToClan(member, application) {
   return Boolean(member && application?.status !== 'approved' && !hasClanMembershipRole(member));
+}
+async function revokeClanMembership(guild, userId, reviewerId, reason = 'TDCC membership revoked by crown admin') {
+  const application = db.prepare('SELECT * FROM clan_applications WHERE user_id=?').get(userId);
+  if (!application || application.status !== 'approved') {
+    throw new Error('This member does not have an active approved TDCC application.');
+  }
+  const member = await guild.members.fetch(userId).catch(() => null);
+  if (member && isCrownAdmin(member)) {
+    throw new Error('For safety, a crown admin or server Administrator cannot be revoked through this action.');
+  }
+  const now = new Date().toISOString();
+  db.prepare("UPDATE clan_applications SET status='revoked',reviewed_at=?,reviewed_by=? WHERE user_id=?")
+    .run(now, reviewerId, userId);
+
+  const raidSessionIds = db.prepare('SELECT session_id FROM raid_session_members WHERE user_id=?').all(userId).map(row => row.session_id);
+  db.prepare('DELETE FROM raid_session_members WHERE user_id=?').run(userId);
+  const openRaids = db.prepare("SELECT id FROM raids WHERE requester_id=? AND status='open'").all(userId);
+  db.prepare("UPDATE raids SET status='resolved',resolved_at=?,resolved_by=? WHERE requester_id=? AND status='open'")
+    .run(now, reviewerId, userId);
+  for (const raid of openRaids) await refreshRaidMessage(raid.id);
+
+  if (member) {
+    const roleNames = new Set([
+      clanMemberRoleName, '🐢 TDCC', 'Wipe Participant', 'Raid Response',
+      ...Object.values(rankAliases).flat(),
+      ...countryRoleSpecs.flatMap(spec => [spec.name, ...spec.aliases]),
+      ...Object.values(countryRoleAliases).flat()
+    ]);
+    const rolesToRemove = member.roles.cache.filter(role =>
+      roleNames.has(role.name) || role.name.startsWith('🌍 ')
+    );
+    for (const request of db.prepare("SELECT role_id FROM country_role_requests WHERE user_id=? AND status='approved' AND role_id IS NOT NULL").all(userId)) {
+      if (request.role_id) {
+        const requestedRole = guild.roles.cache.get(request.role_id);
+        if (requestedRole && member.roles.cache.has(requestedRole.id)) rolesToRemove.set(requestedRole.id, requestedRole);
+      }
+    }
+    if (rolesToRemove.size) await member.roles.remove([...rolesToRemove.values()], reason);
+    const pendingRole = guild.roles.cache.find(role => role.name === 'TDCC Pending');
+    if (pendingRole && !member.roles.cache.has(pendingRole.id)) await member.roles.add(pendingRole, 'Require a fresh TDCC application after membership revocation');
+    await member.send('Your TDCC membership approval has been revoked. You no longer have clan access. To request readmission, return to #📝・candidatura and submit a new application; a crown admin must approve it again.').catch(() => {});
+  }
+
+  const { arrivals } = getClanApplicationChannels(guild);
+  if (arrivals && application.arrival_message_id) {
+    const message = await arrivals.messages.fetch(application.arrival_message_id).catch(() => null);
+    if (message) {
+      const embed = new EmbedBuilder().setColor(0xE74C3C).setTitle('🚫 TDCC membership revoked')
+        .setDescription('**Member:** <@' + userId + '>\\n**Revoked by:** ' + reviewerId + '\\n**Date:** ' + formatRaidDate(now) + '\\n**Next step:** A new clan application and fresh approval are required.')
+        .setFooter({ text: 'TDCC · Membership history' });
+      await message.edit({ embeds: [embed], components: [] });
+    }
+  }
+  console.log('TDCC membership revoked for ' + userId + '; active raid sessions removed: ' + raidSessionIds.length + '; open raid requests closed: ' + openRaids.length + '.');
+  return { member, application };
 }
 function getClanApplicationChannels(guild) {
   const savedArrivals = db.prepare("SELECT value FROM bot_settings WHERE key='clan_arrivals_channel_id'").get()?.value;
