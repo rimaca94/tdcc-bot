@@ -335,10 +335,10 @@ async function createRaidAlert(interaction, wipe, details, urgency, note) {
   );
   if (!alertChannel) throw new Error('O canal #🚨-raid-alertas ainda não existe. Pede a um Officer para verificar a configuração das salas.');
   const voiceChannel = member.voice?.channel || null;
-  const raidId = Number(db.prepare(\`INSERT INTO raids(
+  const raidId = Number(db.prepare(`INSERT INTO raids(
     wipe_id,requester_id,requester_username,urgency,server,district,settlement_no,tier,
     coord_x,coord_y,voice_channel_id,voice_channel_name,details,status,created_at
-  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'open',?)\`)
+  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'open',?)`)
     .run(
       wipe.id, interaction.user.id, interaction.user.username, urgency,
       details.server || null, details.district, details.settlement_no, details.tier,
@@ -1096,9 +1096,9 @@ async function handleCommand(i) {
       const result = await createRaidAlert(i, wipe, details, urgency, note);
       return i.reply({
         ephemeral: true,
-        content: '🚨 **Pedido de reforços publicado!**\\n' +
-          'Base: **' + details.district + ' ' + details.settlement_no + ' · Tier ' + details.tier + '**\\n' +
-          (result.voiceChannel ? 'Call identificada: <#' + result.voiceChannel.id + '>\\n' : 'Não estavas numa sala de voz quando pediste ajuda.\\n') +
+        content: '🚨 **Pedido de reforços publicado!**\n' +
+          'Base: **' + details.district + ' ' + details.settlement_no + ' · Tier ' + details.tier + '**\n' +
+          (result.voiceChannel ? 'Call identificada: <#' + result.voiceChannel.id + '>\n' : 'Não estavas numa sala de voz quando pediste ajuda.\n') +
           'Acompanha as respostas aqui: ' + result.messageUrl
       });
     } catch (error) {
@@ -1120,16 +1120,16 @@ async function handleCommand(i) {
       return '• **' + raid.requester_username + '** — ' + location + ' — ' +
         (raid.urgency === 'urgent' ? '🚨 Urgente' : 'Normal') + (link ? ' · [Abrir alerta](' + link + ')' : '');
     });
-    return i.reply({ ephemeral: true, content: '**🚨 Pedidos em aberto — ' + wipe.title + '**\\n' + lines.join('\\n') });
+    return i.reply({ ephemeral: true, content: '**🚨 Pedidos em aberto — ' + wipe.title + '**\n' + lines.join('\n') });
   }
 
   if (cmd === 'raid-history') {
     if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Apenas Líder/Officer podem consultar o histórico de raids.' });
     const wipe = latestWipe() || latestAnyWipe();
     if (!wipe) return i.reply({ ephemeral: true, content: 'Ainda não existem wipes.' });
-    const history = db.prepare(\`SELECT r.*,
+    const history = db.prepare(`SELECT r.*,
       (SELECT COUNT(*) FROM raid_responses rr WHERE rr.raid_id=r.id AND rr.response='helping') AS helpers
-      FROM raids r WHERE r.wipe_id=? ORDER BY r.id DESC LIMIT 12\`).all(wipe.id);
+      FROM raids r WHERE r.wipe_id=? ORDER BY r.id DESC LIMIT 12`).all(wipe.id);
     if (!history.length) return i.reply({ ephemeral: true, content: 'Ainda não há pedidos registados neste wipe.' });
     const lines = history.map(r => {
       const link = r.channel_id && r.message_id
@@ -1139,7 +1139,7 @@ async function handleCommand(i) {
         ' (T' + r.tier + ') — ' + (r.status === 'open' ? '🟠 Aberto' : '✅ Resolvido') +
         ' — ' + r.helpers + ' reforços' + (link ? ' · [Ver](' + link + ')' : '');
     });
-    return i.reply({ ephemeral: true, content: '**Histórico de raids — ' + wipe.title + '**\\n' + lines.join('\\n') });
+    return i.reply({ ephemeral: true, content: '**Histórico de raids — ' + wipe.title + '**\n' + lines.join('\n') });
   }
 
   if (cmd === 'wipe-start') {
@@ -1255,10 +1255,10 @@ client.on(Events.InteractionCreate, async i => {
           return i.reply({ ephemeral: true, content: 'Só membros com tag TDCC podem responder aos pedidos de reforço.' });
         }
         const response = action === 'help' ? 'helping' : 'unavailable';
-        db.prepare(\`INSERT INTO raid_responses(raid_id,user_id,username,response,updated_at)
+        db.prepare(`INSERT INTO raid_responses(raid_id,user_id,username,response,updated_at)
           VALUES(?,?,?,?,?)
           ON CONFLICT(raid_id,user_id) DO UPDATE SET username=excluded.username,
-          response=excluded.response,updated_at=excluded.updated_at\`)
+          response=excluded.response,updated_at=excluded.updated_at`)
           .run(raidId, i.user.id, i.user.username, response, new Date().toISOString());
         await refreshRaidMessage(raidId);
         return i.reply({
