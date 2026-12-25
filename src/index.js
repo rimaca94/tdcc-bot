@@ -1068,6 +1068,80 @@ async function handleCommand(i) {
       ? 'Dashboard privado: ' + DASHBOARD_URL
       : 'O dashboard ainda está a ser configurado. Usa o link que a staff partilhou quando estiver disponível.' });
   }
+
+  if (cmd === 'raid-optin' || cmd === 'raid-optout') {
+    if (!i.guild) return i.reply({ ephemeral: true, content: 'Este comando só funciona no servidor TDCC.' });
+    const member = await i.guild.members.fetch(i.user.id);
+    if (!isTdccMember(member)) return i.reply({ ephemeral: true, content: 'Precisas de uma tag de membro TDCC para aderir aos alertas.' });
+    const role = i.guild.roles.cache.find(x => x.name === 'Raid Response');
+    if (!role) return i.reply({ ephemeral: true, content: 'O cargo Raid Response ainda não existe. Contacta um Officer.' });
+    if (cmd === 'raid-optin') {
+      if (member.roles.cache.has(role.id)) return i.reply({ ephemeral: true, content: 'Já estás inscrito nos alertas de raid.' });
+      await member.roles.add(role, 'Inscrição voluntária nos alertas de raid TDCC');
+      return i.reply({ ephemeral: true, content: '✅ Ficaste inscrito nos alertas. Vais receber a menção @Raid Response quando alguém pedir reforços.' });
+    }
+    if (!member.roles.cache.has(role.id)) return i.reply({ ephemeral: true, content: 'Já não estás inscrito nos alertas de raid.' });
+    await member.roles.remove(role, 'Remoção voluntária dos alertas de raid TDCC');
+    return i.reply({ ephemeral: true, content: '🔕 Deixaste de receber menções de Raid Response. Continuas a poder ver os alertas.' });
+  }
+
+  if (cmd === 'raid') {
+    if (!i.guild) return i.reply({ ephemeral: true, content: 'Este comando só funciona no servidor TDCC.' });
+    const wipe = latestWipe();
+    if (!wipe) return i.reply({ ephemeral: true, content: 'Não existe um wipe aberto neste momento.' });
+    const details = db.prepare('SELECT * FROM game_details WHERE wipe_id=? AND user_id=?').get(wipe.id, i.user.id);
+    const urgency = i.options.getString('urgencia') || 'urgent';
+    const note = i.options.getString('detalhes') || '';
+    try {
+      const result = await createRaidAlert(i, wipe, details, urgency, note);
+      return i.reply({
+        ephemeral: true,
+        content: '🚨 **Pedido de reforços publicado!**\\n' +
+          'Base: **' + details.district + ' ' + details.settlement_no + ' · Tier ' + details.tier + '**\\n' +
+          (result.voiceChannel ? 'Call identificada: <#' + result.voiceChannel.id + '>\\n' : 'Não estavas numa sala de voz quando pediste ajuda.\\n') +
+          'Acompanha as respostas aqui: ' + result.messageUrl
+      });
+    } catch (error) {
+      return i.reply({ ephemeral: true, content: error.message });
+    }
+  }
+
+  if (cmd === 'raid-status') {
+    if (!i.guild) return i.reply({ ephemeral: true, content: 'Este comando só funciona no servidor TDCC.' });
+    const wipe = latestWipe() || latestAnyWipe();
+    if (!wipe) return i.reply({ ephemeral: true, content: 'Ainda não existem wipes.' });
+    const openRaids = db.prepare("SELECT * FROM raids WHERE wipe_id=? AND status='open' ORDER BY created_at DESC LIMIT 15").all(wipe.id);
+    if (!openRaids.length) return i.reply({ ephemeral: true, content: '✅ Não existem pedidos de reforço em aberto neste wipe.' });
+    const lines = openRaids.map(raid => {
+      const link = raid.channel_id && raid.message_id
+        ? 'https://discord.com/channels/' + i.guildId + '/' + raid.channel_id + '/' + raid.message_id
+        : '';
+      const location = raid.district + ' ' + raid.settlement_no + ' · T' + raid.tier;
+      return '• **' + raid.requester_username + '** — ' + location + ' — ' +
+        (raid.urgency === 'urgent' ? '🚨 Urgente' : 'Normal') + (link ? ' · [Abrir alerta](' + link + ')' : '');
+    });
+    return i.reply({ ephemeral: true, content: '**🚨 Pedidos em aberto — ' + wipe.title + '**\\n' + lines.join('\\n') });
+  }
+
+  if (cmd === 'raid-history') {
+    if (!(await hasAnyRole(i, staffNames))) return i.reply({ ephemeral: true, content: 'Apenas Líder/Officer podem consultar o histórico de raids.' });
+    const wipe = latestWipe() || latestAnyWipe();
+    if (!wipe) return i.reply({ ephemeral: true, content: 'Ainda não existem wipes.' });
+    const history = db.prepare(\`SELECT r.*,
+      (SELECT COUNT(*) FROM raid_responses rr WHERE rr.raid_id=r.id AND rr.response='helping') AS helpers
+      FROM raids r WHERE r.wipe_id=? ORDER BY r.id DESC LIMIT 12\`).all(wipe.id);
+    if (!history.length) return i.reply({ ephemeral: true, content: 'Ainda não há pedidos registados neste wipe.' });
+    const lines = history.map(r => {
+      const link = r.channel_id && r.message_id
+        ? 'https://discord.com/channels/' + i.guildId + '/' + r.channel_id + '/' + r.message_id
+        : '';
+      return '• #' + r.id + ' **' + r.requester_username + '** — ' + r.district + ' ' + r.settlement_no +
+        ' (T' + r.tier + ') — ' + (r.status === 'open' ? '🟠 Aberto' : '✅ Resolvido') +
+        ' — ' + r.helpers + ' reforços' + (link ? ' · [Ver](' + link + ')' : '');
+    });
+    return i.reply({ ephemeral: true, content: '**Histórico de raids — ' + wipe.title + '**\\n' + lines.join('\\n') });
+  }
+
   if (cmd === 'wipe-start') {
     if (!(await hasAnyRole(i, leaderNames))) return i.reply({ ephemeral: true, content: 'Só o cargo 👑 Líder pode criar wipes.' });
     try {
