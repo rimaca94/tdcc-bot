@@ -95,7 +95,7 @@ $("loginForm").addEventListener("submit",async function(e){
 $("logout").addEventListener("click",async function(){await api("/api/logout",{method:"POST"});showLogin()});
 $("createWipe").addEventListener("submit",async function(e){
   e.preventDefault();$("createNotice").textContent="";
-  try{await api("/api/wipes",{method:"POST",body:JSON.stringify({title:$("newTitle").value,start:$("newStart").value,days:Number($("newDays").value)})});$("newTitle").value="";$("createNotice").textContent="Wipe criado. Publica o painel com /tdcc-painel no Discord.";await load();}
+  try{await api("/api/wipes",{method:"POST",body:JSON.stringify({title:$("newTitle").value,start:$("newStart").value?new Date($("newStart").value).toISOString():"",days:Number($("newDays").value)})});$("newTitle").value="";$("createNotice").textContent="Wipe criado. Publica o painel com /tdcc-painel no Discord.";await load();}
   catch(err){$("createNotice").textContent=err.message;}
 });
 $("closeWipe").addEventListener("click",async function(){if(!state||!state.wipe)return;try{await api("/api/wipes/"+state.wipe.id+"/close",{method:"POST"});await load();}catch(e){alert(e.message)}});
