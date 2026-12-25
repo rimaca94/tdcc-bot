@@ -510,6 +510,17 @@ client.on(Events.GuildMemberAdd, async member => {
     console.error('Could not process new TDCC Discord member ' + member.user.tag + ': ' + error.message);
   }
 });
+client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
+  try {
+    const tdccRole = newMember.guild.roles.cache.find(role => role.name === clanMemberRoleName || role.name === '🐢 TDCC');
+    if (!tdccRole || !oldMember.roles.cache.has(tdccRole.id) || newMember.roles.cache.has(tdccRole.id)) return;
+    const application = db.prepare('SELECT status FROM clan_applications WHERE user_id=?').get(newMember.id);
+    if (application?.status !== 'approved') return;
+    await revokeClanMembership(newMember.guild, newMember.id, 'system: TDCC role removed', 'TDCC membership revoked because the core TDCC role was removed');
+  } catch (error) {
+    console.error('Automatic TDCC membership revocation after core role removal failed: ' + error.message);
+  }
+});
 client.on(Events.GuildMemberRemove, async member => {
   try {
     await logDepartingGuildMember(member);
@@ -1285,7 +1296,11 @@ async function logNewGuildMember(member) {
   const { arrivals } = getClanApplicationChannels(member.guild);
   if (!arrivals) { console.error('New member joined but the private arrivals channel was not found.'); return; }
   const now = new Date().toISOString();
-  const statusText = alreadyApproved ? 'Previously approved member rejoined' : 'Waiting for clan application';
+  const statusText = alreadyApproved
+    ? 'Previously approved member rejoined'
+    : existing?.status === 'revoked'
+      ? 'Previously expelled member rejoined · fresh application required'
+      : 'Waiting for clan application';
   const embed = new EmbedBuilder().setColor(alreadyApproved ? 0x2ECC71 : 0xD99B43)
     .setTitle('👋 New Discord member joined')
     .setDescription('**Member:** ' + member.user.tag + ' (' + member + ')\\n**User ID:** `' + member.id + '`\\n**Joined:** ' + formatRaidDate(now) + '\\n**Status:** ' + statusText)
@@ -1293,7 +1308,7 @@ async function logNewGuildMember(member) {
   const message = await arrivals.send({ embeds: [embed] });
   db.prepare(`INSERT INTO clan_applications(user_id,discord_username,status,joined_at,arrival_message_id)
     VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET discord_username=excluded.discord_username,
-    status=CASE WHEN clan_applications.status='approved' THEN 'approved' ELSE 'awaiting_form' END,
+    status=CASE WHEN clan_applications.status IN ('approved','revoked') THEN clan_applications.status ELSE 'awaiting_form' END,
     joined_at=excluded.joined_at,arrival_message_id=excluded.arrival_message_id,application_message_id=NULL,left_at=NULL,leave_message_id=NULL`)
     .run(member.id, member.user.tag, alreadyApproved ? 'approved' : 'awaiting_form', now, message.id);
   console.log('New member logged in arrivals: ' + member.user.tag + '; approved returning member: ' + alreadyApproved + '.');
@@ -1668,6 +1683,16 @@ async function handleCommand(i) {
     return i.reply({ ephemeral: true, content: DASHBOARD_URL
       ? 'Dashboard privado: ' + DASHBOARD_URL
       : 'O dashboard ainda está a ser configurado. Usa o link que a staff partilhou quando estiver disponível.' });
+  }
+  if (cmd === 'tdcc-revoke') {
+    if (!isCrownAdmin(commandMember)) return i.reply({ ephemeral: true, content: 'Only a crown admin or server Administrator can revoke TDCC membership.' });
+    const target = i.options.getUser('member', true);
+    try {
+      const result = await revokeClanMembership(i.guild, target.id, i.user.id);
+      return i.reply({ ephemeral: true, content: '🚫 TDCC membership revoked for **' + target.tag + '**. Their clan roles and category access have been removed. If they return, they must submit a new application and receive fresh approval.' });
+    } catch (error) {
+      return i.reply({ ephemeral: true, content: error.message });
+    }
   }
 
   if (cmd === 'raid-session-start') {
