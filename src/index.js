@@ -325,26 +325,26 @@ function raidComponents(raidId, disabled = false) {
 function raidRequestComponents(session) {
   const active = Boolean(session);
   return [new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('raid_session_join').setLabel("I'm playing").setEmoji('🎮').setStyle(ButtonStyle.Success).setDisabled(!active),
-    new ButtonBuilder().setCustomId('raid_session_leave').setLabel("I'm not playing").setEmoji('🚪').setStyle(ButtonStyle.Secondary).setDisabled(!active),
     new ButtonBuilder().setCustomId('raid_request_help').setLabel('I AM BEING RAIDED').setEmoji('🚨').setStyle(ButtonStyle.Danger).setDisabled(!active)
   )];
 }
 function raidPanelEmbed(session, participantCount) {
   const description = session
     ? '**Current game session is active.**\n**Server:** ' + session.server +
-      '\n**Players registered in this session:** ' + participantCount +
-      '\n\nIf you are playing on this server, press **I\'m playing**. Your Raid Response role is managed separately from next wipe registrations.'
-    : '**No current game session is active.**\nA Leader or Officer must start one with /raid-session-start and enter the server currently being played.';
+      '\n**Selected wipe:** ' + (session.wipe_title || ('#' + session.wipe_id)) +
+      '\n**Confirmed players with Conflict access:** ' + participantCount +
+      '\n\nAll confirmed participants in this selected wipe are added automatically. The next wipe registration list does not change this session.'
+    : '**No current game session is active.**\nA Leader or Officer must start one with /raid-session-start, selecting the wipe currently being played and entering its server.';
   return new EmbedBuilder()
     .setColor(session ? 0x16A6B8 : 0x65727C)
     .setTitle('🎮 TDCC · CURRENT GAME SESSION')
     .setDescription(description)
     .addFields(
-      { name: 'Set your current base', value: 'After joining, use /raid-session-location to select your district and settlement number. These details are separate from the next wipe.', inline: false },
-      { name: 'Emergency alerts', value: 'Only players who joined this current session receive @Raid Response alerts. Use /raid-optout to mute alerts or /raid-optin to re-enable them.', inline: false }
+      { name: 'Conflict category access', value: 'All confirmed participants (Yes, within the wipe capacity) in the selected wipe automatically receive the Wipe Participant role and access to every channel in Conflict. Waiting list, Maybe and No are not included.', inline: false },
+      { name: 'Set your current base', value: 'Use /raid-session-location to set your current base for raid alerts. This is separate from the next wipe registration.', inline: false },
+      { name: 'Emergency alerts', value: 'Confirmed participants receive @Raid Response automatically unless they use /raid-optout. Use /raid-optin to re-enable alerts.', inline: false }
     )
-    .setFooter({ text: 'TDCC · Current session only · Independent from future wipe registrations' });
+    .setFooter({ text: 'TDCC · Current wipe access · Independent from future wipe registrations' });
 }
 async function ensureRaidPanel(guild) {
   const channel = guild.channels.cache.find(ch => ch.name === '🚨・raid-alertas' && ch.type === ChannelType.GuildText);
@@ -1293,11 +1293,22 @@ async function handleCommand(i) {
     const existing = getActiveRaidSession();
     if (existing) return i.reply({ ephemeral: true, content: 'A game session is already active on server ' + existing.server + '. End it with /raid-session-end before starting another.' });
     const server = i.options.getString('server').trim();
-    const result = db.prepare("INSERT INTO raid_sessions(server,started_by,status) VALUES(?,?,'active')").run(server, i.user.id);
+    const wipeInput = i.options.getString('wipe').trim();
+    const selectedWipe = /^\d+$/.test(wipeInput)
+      ? getWipe(Number(wipeInput))
+      : db.prepare('SELECT * FROM wipes WHERE title=? ORDER BY id DESC LIMIT 1').get(wipeInput);
+    if (!selectedWipe) {
+      const available = db.prepare('SELECT id,title,status FROM wipes ORDER BY id DESC LIMIT 10').all();
+      const list = available.length ? available.map(w => '#' + w.id + ' — ' + w.title + ' (' + w.status + ')').join('\n') : 'No wipes found.';
+      return i.reply({ ephemeral: true, content: 'Wipe not found. Enter its exact title or ID. Available wipes:\n' + list });
+    }
+    const result = db.prepare("INSERT INTO raid_sessions(server,wipe_id,started_by,status) VALUES(?,?,?,'active')").run(server, selectedWipe.id, i.user.id);
     const sessionId = Number(result.lastInsertRowid);
+    const imported = syncRaidSessionMembersFromWipe(sessionId, selectedWipe.id);
     await syncRaidResponseMembers(i.guild);
+    await ensureTdccRooms(i.guild);
     await ensureRaidPanel(i.guild);
-    return i.reply({ content: '🎮 **Current game session started.** Server: **' + server + '**. Players must press **I\'m playing** in #🚨・raid-alertas to join this session and receive Raid Response alerts. This is separate from future wipe registrations.' });
+    return i.reply({ content: '🎮 **Current game session started.** Server: **' + server + '**\nSelected wipe: **' + selectedWipe.title + '**\n**' + imported + ' confirmed participants** automatically received Conflict access and Raid Response notifications (unless opted out). Future wipe registrations remain separate.' });
   }
 
   if (cmd === 'raid-session-end') {
@@ -1310,8 +1321,9 @@ async function handleCommand(i) {
     db.prepare("UPDATE raids SET status='resolved',resolved_at=?,resolved_by=? WHERE session_id=? AND status='open'").run(now, i.user.id, session.id);
     for (const raid of openRaids) await refreshRaidMessage(raid.id);
     await syncRaidResponseMembers(i.guild);
+    await ensureTdccRooms(i.guild);
     await ensureRaidPanel(i.guild);
-    return i.reply({ content: '🏁 **Game session ended.** Server **' + session.server + '** is now closed. Raid Response roles have been removed from the session participants and any open alerts were closed.' });
+    return i.reply({ content: '🏁 **Game session ended.** Server **' + session.server + '** is now closed. Wipe Participant and Raid Response roles have been removed from its participants, and any open alerts were closed.' });
   }
 
   if (cmd === 'raid-session-location') {
