@@ -385,19 +385,23 @@ async function syncRaidResponseMembers(guild) {
     console.error('Raid Response role not found; member subscription sync skipped.');
     return;
   }
-  let added = 0, removed = 0, failed = 0;
+  let eligible = 0, added = 0, alreadySubscribed = 0, removed = 0, failed = 0;
   for (const member of members.values()) {
-    if (!isTdccMember(member) && !member.roles.cache.has(role.id)) continue;
+    const isMember = isTdccMember(member);
+    const alreadyHasRole = member.roles.cache.has(role.id);
+    if (isMember) eligible++;
+    if (!isMember && !alreadyHasRole) continue;
     try {
       const result = await syncRaidResponseForMember(member, role);
       if (result === 'added') added++;
-      if (result === 'removed') removed++;
+      else if (result === 'removed') removed++;
+      else if (isMember) alreadySubscribed++;
     } catch (error) {
       failed++;
       console.warn('Could not sync Raid Response for ' + member.user.tag + ': ' + error.message);
     }
   }
-  console.log('Raid Response member sync complete. Added: ' + added + '; removed: ' + removed + '; failed: ' + failed + '.');
+  console.log('Raid Response member sync complete. Eligible TDCC members: ' + eligible + '; added: ' + added + '; already subscribed: ' + alreadySubscribed + '; removed: ' + removed + '; failed: ' + failed + '.');
 }
 client.on(Events.GuildMemberAdd, async member => {
   try { await syncRaidResponseForMember(member); }
