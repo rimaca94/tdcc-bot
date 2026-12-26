@@ -1346,6 +1346,188 @@ async function ensureTdccFaq(guild) {
     }
   }
 
+
+  // Publish the visual MetaForge collections and decoder guides once.
+  // Item images are linked directly from MetaForge's original static asset host.
+  const collectionRoom = guild.channels.cache.find(ch =>
+    ch.type === ChannelType.GuildText && clean(ch.name) === 'itensdacolecao'
+  );
+  const decoderRoom = guild.channels.cache.find(ch =>
+    ch.type === ChannelType.GuildText && clean(ch.name) === 'decoders'
+  );
+  const metaForgeItemBase = 'https://static.metaforge.app/rob-run/items/';
+  const metaForgeDecoderBase = 'https://static.metaforge.app/rob-run/guides/icons/';
+  const collectionRecipes = [
+    {t:'unique',v:'$68,830',c:'$500,000',g:'+$431,170',i:[['Nightfall Collectible Knife','×1','blade_5'],['SkyDragon Lighter','×1','lighter_5'],['DUCHEE Perfume','×1','perfume_5']]},
+    {t:'unique',v:'$75,460',c:'$500,000',g:'+$424,540',i:[['High-precision Stove','×1','burner_3'],['Joker’s Choice Deck','×1','poker_cards_5'],['Refined Gunpowder Kit','×1','gunpowder_3']]},
+    {t:'unique',v:'$77,390',c:'$500,000',g:'+$422,610',i:[['MASK Comic Book','×1','comics_5'],['PENARAI Necklace','×1','necklace_6'],['Royal Motors Emblem','×1','car_parts_1']]},
+    {t:'unique',v:'$77,660',c:'$500,000',g:'+$422,340',i:[['Premium Car Compressor','×1','car_parts_8'],['Tuver Phone','×1','phone_5'],['Modern Tactical Binoculars','×1','equipment_7']]},
+    {t:'unique',v:'$77,732',c:'$500,000',g:'+$422,268',i:[['CollectiToy x TA','×1','toy_5'],['Premium Dashcam','×1','car_device_5'],['Eason McKinley Card','×1','baseball_card_1']]},
+    {t:'unique',v:'$79,762',c:'$500,000',g:'+$420,238',i:[['Krystal Authority Bottle','×1','alcohol_12'],['POLEX Watch','×1','watch_5'],['Playgirl Condoms','×1','condoms_5']]},
+    {t:'unique',v:'$82,806',c:'$500,000',g:'+$417,194',i:[['Beat Head Headphones','×1','headphones_5'],['Tactical Carabiner','×1','equip_carbine_4'],['Drone Controller','×1','weapon_trinket_3']]},
+    {t:'unique',v:'$84,592',c:'$500,000',g:'+$415,408',i:[['PD STATION Laptop','×1','laptop_4'],['Pit Bull Bobblehead','×1','car_trinket_5'],['PRIDE Ring','×1','ring_6']]},
+    {t:'unique',v:'$87,464',c:'$500,000',g:'+$412,536',i:[['Dental Loupes','×1','pharma_tools_5'],['Synthetic Gun Grease','×1','gun_grease_3'],['Collectible Multitool','×1','equipment_11']]},
+    {t:'unique',v:'$91,282',c:'$500,000',g:'+$408,718',i:[['OPALINE Magazine','×1','journal_5'],['AMINA Earrings','×1','earrings_2'],['Cosmetic Ampule','×1','vial_5']]},
+
+    {t:'rare',v:'$9,060',c:'$150,000',g:'+$140,940',i:[['Deity Statue','×1','antique_1'],['Car Perfume','×1','car_trinket_3'],['Racer Keychain','×1','car_trinket_4']]},
+    {t:'rare',v:'$10,104',c:'$150,000',g:'+$139,896',i:[['Professional Gun Cleaning Kit','×1','weapon_cleaning_2'],['Professional Gun Grease','×1','gun_grease_2'],['Ballistic Chronograph','×1','weapon_trinket_2']]},
+    {t:'rare',v:'$11,282',c:'$150,000',g:'+$138,718',i:[['DIGITAL SOUL Comic Book','×1','comics_3'],['LACROCAS Perfume','×1','perfume_4'],['Zipit Condoms','×1','condoms_3']]},
+    {t:'rare',v:'$11,406',c:'$150,000',g:'+$138,594',i:[['Deity Statue','×1','antique_1'],['Vial With Liquid','×1','vial_2'],['Glucometer','×1','pharma_tools_3']]},
+    {t:'rare',v:'$13,228',c:'$150,000',g:'+$136,772',i:[['Cyber Collectible Knife','×1','blade_4'],['Standard Gunpowder Kit','×1','gunpowder_2'],['Reinforced Carabiner','×1','equip_carbine_3']]},
+    {t:'rare',v:'$13,326',c:'$150,000',g:'+$136,674',i:[['CollectiToy #3 Figure','×1','toy_3'],['Old Huba Cigars','×1','cigar_2'],['Mystic Card Chronicles Deck','×1','poker_cards_2']]},
+    {t:'rare',v:'$15,316',c:'$150,000',g:'+$134,684',i:[['Steering Wheel','×1','car_parts_5'],['Dashcam','×1','car_device_3'],['HUBRID Laptop','×1','laptop_3']]},
+    {t:'rare',v:'$15,528',c:'$150,000',g:'+$134,472',i:[['Eclipse Bottle','×1','alcohol_6'],['PENARAI Watch','×1','watch_6'],['REFIER Necklace','×1','necklace_4']]},
+    {t:'rare',v:'$17,974',c:'$150,000',g:'+$132,026',i:[['ZTX Console','×1','console_3'],['DS MAX Headphones','×1','headphones_3'],['MAFFI Ring','×1','ring_5']]},
+    {t:'rare',v:'$27,632',c:'$150,000',g:'+$122,368',i:[['Old Pocket Bottle','×4','alcohol_10'],['Premium Multitool','×1','equipment_10'],['RedOlive Lighter','×2','lighter_3']]},
+
+    {t:'standard',v:'$1,126',c:'$50,000',g:'+$48,874',i:[['Vial With Supplements','×1','vial_1'],['Vial With Vaccine','×1','vial_3'],['Ophthalmoscope','×1','pharma_tools_6'],['Medications','×10','pharma_pack_1']]},
+    {t:'standard',v:'$1,230',c:'$50,000',g:'+$48,770',i:[['Thermometer','×1','pharma_tools_1'],['Vial With Illegal Drug','×1','vial_7'],['Burex Condoms','×1','condoms_1'],['Medications','×10','pharma_pack_1']]},
+    {t:'standard',v:'$1,266',c:'$50,000',g:'+$48,734',i:[['Electronics','×10','electronics_box_1'],['AIR-P Laptop','×1','laptop_1'],['G-FLOW Smartphone','×1','phone_1'],['AIRHEADS Headphones','×1','headphones_1']]},
+    {t:'standard',v:'$1,356',c:'$50,000',g:'+$48,644',i:[['Spark Plugs','×1','car_parts_6'],['Car Headlight','×1','car_parts_2'],['DW-04','×1','car_parts_4'],['Car Parts','×10','car_spare_parts_1']]},
+    {t:'standard',v:'$1,380',c:'$50,000',g:'+$48,620',i:[['Cheap Car Stereo','×1','car_device_2'],['Affordable Dashcam','×1','car_device_1'],['Hanging Dice','×1','car_trinket_1'],['Car Parts','×10','car_spare_parts_1']]},
+    {t:'standard',v:'$1,440',c:'$50,000',g:'+$48,560',i:[['Black Pirate Bottle','×1','alcohol_1'],['Severka Bottle','×1','alcohol_8'],['Happy Forester Bottle','×1','alcohol_4'],['Alcohol','×10','alcohol_box_1']]},
+    {t:'standard',v:'$1,458',c:'$50,000',g:'+$48,542',i:[['Fine Wine Bottle','×1','alcohol_7'],['Diamond Breeze Bottle','×1','alcohol_3'],['Omega Bottle','×1','alcohol_9'],['Alcohol','×10','alcohol_box_1']]},
+    {t:'standard',v:'$1,494',c:'$50,000',g:'+$48,506',i:[['Carabiner Set','×10','equip_carbine_1'],['Camping Stove','×1','burner_1'],['Snap-Snap Lighter','×1','lighter_1'],['Steel Carabiner','×1','equip_carbine_2']]},
+    {t:'standard',v:'$1,506',c:'$50,000',g:'+$48,494',i:[['Electronics','×10','electronics_box_1'],['Key-Ten-Do Console','×1','console_1'],['MS MIC Headphones','×1','headphones_2'],['D-MAX Smartphone','×1','phone_2']]},
+    {t:'standard',v:'$1,570',c:'$50,000',g:'+$48,430',i:[['Gun Cleaning Kit','×1','weapon_cleaning_1'],['Gun Grease','×1','gun_grease_1'],['Basic Gunpowder Kit','×1','gunpowder_1'],['Weapon Parts','×10','weaponparts_box_1']]},
+    {t:'standard',v:'$1,840',c:'$50,000',g:'+$48,160',i:[['Gyroscope','×1','weapon_trinket_1'],['Modern Compass','×1','weapon_trinket_4'],['Imperial Collectible Knife','×1','blade_1'],['Weapon Parts','×10','weaponparts_box_1']]},
+    {t:'standard',v:'$2,116',c:'$50,000',g:'+$47,884',i:[['Field Ration','×1','equipment_4'],['Laser Rangefinder','×1','equipment_1'],['Binoculars','×1','equipment_2'],['Carabiner Set','×10','equip_carbine_1']]},
+    {t:'standard',v:'$2,548',c:'$50,000',g:'+$47,452',i:[['SUGI Earrings','×1','earrings_3'],['PEGIUET Watch','×1','watch_1'],['CHIPARDI Necklace','×1','necklace_5'],['Costume Jewelry','×10','jewelry_pouch_1']]},
+    {t:'standard',v:'$2,578',c:'$50,000',g:'+$47,422',i:[['MAFFI Earrings','×1','earrings_4'],['ALON GIA Ring','×1','ring_1'],['ALON GIA Necklace','×1','necklace_1'],['Costume Jewelry','×10','jewelry_pouch_1']]}
+  ];
+
+  const recipeColor = { unique: 0xE4B45C, rare: 0xB7A0FF, standard: 0x39AEB9 };
+  const recipeTierLabel = { unique: 'UNIQUE', rare: 'RARE', standard: 'COLLECTION' };
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  if (collectionRoom) {
+    if (!getBotSetting('tdcc_collections_index_message_id')) {
+      const indexMessage = await collectionRoom.send({
+        embeds: [new EmbedBuilder().setColor(0x16A6B8)
+          .setTitle('🧩 TDCC — COLLECTIONS')
+          .setDescription('Guia visual com as **34 receitas** de ROB RUN. Cada publicação mostra os itens necessários, as quantidades, as imagens originais do MetaForge e os valores indicados para os itens e para a crate.')
+          .addFields(
+            { name: '🟠 Unique Collection Crate', value: '10 receitas · $500,000 por crate', inline: true },
+            { name: '🟣 Rare Collection Crate', value: '10 receitas · $150,000 por crate', inline: true },
+            { name: '🔹 Collection Crate', value: '14 receitas · $50,000 por crate', inline: true }
+          )
+          .setURL('https://metaforge.app/rob-run/collections')
+          .setFooter({ text: 'TDCC · Imagens originais: MetaForge' })],
+        allowedMentions: { parse: [] }
+      });
+      setBotSetting('tdcc_collections_index_message_id', indexMessage.id);
+      await indexMessage.pin('Índice do guia TDCC Collections').catch(() => {});
+      console.log('Published TDCC Collections index.');
+    }
+
+    for (let index = 0; index < collectionRecipes.length; index += 1) {
+      const key = 'tdcc_collection_recipe_' + String(index + 1).padStart(2, '0') + '_message_id';
+      if (getBotSetting(key)) continue;
+      const recipe = collectionRecipes[index];
+      const color = recipeColor[recipe.t];
+      const tierLabel = recipeTierLabel[recipe.t];
+      const itemsDescription = recipe.i.map(item => '• **' + item[0] + '** ' + item[1]).join('\n');
+      const recipeEmbed = new EmbedBuilder().setColor(color)
+        .setTitle('🧩 ' + tierLabel + ' COLLECTION · ' + String(index + 1).padStart(2, '0') + '/34')
+        .setDescription(itemsDescription)
+        .addFields(
+          { name: 'Valor dos itens', value: recipe.v, inline: true },
+          { name: 'Valor da crate', value: recipe.c, inline: true },
+          { name: 'Diferença', value: recipe.g, inline: true }
+        )
+        .setURL('https://metaforge.app/rob-run/collections')
+        .setFooter({ text: 'TDCC · Receita ' + (index + 1) + '/34 · Imagens originais MetaForge' });
+      const itemEmbeds = recipe.i.map(item => new EmbedBuilder().setColor(color)
+        .setTitle(item[0] + ' ' + item[1])
+        .setImage(metaForgeItemBase + item[2] + '.webp')
+        .setFooter({ text: 'MetaForge · ' + (index + 1) + '/34' }));
+      try {
+        const published = await collectionRoom.send({
+          content: '📦 **Receita ' + String(index + 1).padStart(2, '0') + '/34**',
+          embeds: [recipeEmbed, ...itemEmbeds],
+          allowedMentions: { parse: [] }
+        });
+        setBotSetting(key, published.id);
+        console.log('Published TDCC collection recipe ' + (index + 1) + '/34: ' + recipe.i.map(x => x[0]).join(', '));
+        await delay(350);
+      } catch (publishError) {
+        console.error('Could not publish TDCC collection recipe ' + (index + 1) + ': ' + publishError.message);
+      }
+    }
+  } else {
+    console.warn('TDCC Collections guide skipped: #itens-da-colecao not found.');
+  }
+
+  if (decoderRoom && !getBotSetting('tdcc_decoders_guide_message_id')) {
+    const decoderDetails = new EmbedBuilder().setColor(0x16A6B8)
+      .setTitle('🔓 TDCC — RAID DECODERS')
+      .setDescription(
+        '**UNCOMMON — 1 ponto** · $1,000 · Loot aleatório\n' +
+        '**EPIC — 3 pontos** · $5,000 · Barter: 3× Uncommon + $10,000 ou 1× Action Camera (II) completa\n' +
+        '**LEGENDARY — 5 pontos** · $40,000 · Loot aleatório\n\n' +
+        'Cada instalação demora **12 segundos** e consome o Decoder.'
+      )
+      .setURL('https://metaforge.app/rob-run/how-to-get-decoders-in-rob-run')
+      .setFooter({ text: 'TDCC · Imagens originais: MetaForge' });
+    const decoderImages = [
+      new EmbedBuilder().setColor(0x16A6B8).setTitle('Uncommon Decoder · 1 ponto')
+        .setImage(metaForgeDecoderBase + 'decoder_1.webp'),
+      new EmbedBuilder().setColor(0x16A6B8).setTitle('Epic Decoder · 3 pontos')
+        .setImage(metaForgeDecoderBase + 'decoder_2.webp'),
+      new EmbedBuilder().setColor(0x16A6B8).setTitle('Legendary Decoder · 5 pontos')
+        .setImage(metaForgeDecoderBase + 'decoder_3.webp')
+    ];
+    const defenceRows = [
+      ['Trailer','5','9','50','5 / 2 / 1','50 / 17 / 10'],
+      ['Small House','15','27','150','15 / 5 / 3','150 / 50 / 30'],
+      ['Mansion','30','42','240','30 / 10 / 6','240 / 80 / 48'],
+      ['Car Garage','4','6','34','4 / 2 / 1','34 / 12 / 7'],
+      ['Large Car Garage','6','12','66','6 / 2 / 2','66 / 22 / 14'],
+      ['Warehouse','10','15','85','10 / 4 / 2','85 / 29 / 17'],
+      ['Workshop','5','9','50','5 / 2 / 1','50 / 17 / 10'],
+      ['Grow Room','5','9','50','5 / 2 / 1','50 / 17 / 10'],
+      ['Chemical Laboratory','3','6','33','3 / 1 / 1','33 / 11 / 7'],
+      ['Mesh Fence','2','3','17','2 / 1 / 1','17 / 6 / 4'],
+      ['Metal Fence','5','6','35','5 / 2 / 1','35 / 12 / 7'],
+      ['Concrete Fence','10','9','55','10 / 4 / 2','55 / 19 / 11']
+    ];
+    const defenceEmbed = new EmbedBuilder().setColor(0x16A6B8)
+      .setTitle('🏠 Quantos Decoders levar?')
+      .setDescription(
+        '**Ordem dos valores: Uncommon / Epic / Legendary**\n\n' +
+        defenceRows.map(row => '**' + row[0] + '** · Base ' + row[1] + ' · Slots ' + row[2] + ' · Máx. ' + row[3] +
+          '\nSem Fuses: ' + row[4] + '\nTodas Legendary: ' + row[5]).join('\n\n') +
+        '\n\n**Farm Fence:** não pode ser hackeada.'
+      )
+      .setFooter({ text: 'MetaForge · Defesa base e defesa máxima' });
+    const raidNotes = new EmbedBuilder().setColor(0xD6A83B)
+      .setTitle('⚠️ Antes de invadir')
+      .setDescription(
+        '• Fuses: Uncommon +1 · Epic +3 · Legendary +5 · Exotic +20 pontos.\n' +
+        '• Um Bunker próximo acrescenta 3 pontos de defesa.\n' +
+        '• As Fuses sobrevivem ao hack; a defesa pode ser reparada pelo proprietário.\n' +
+        '• Cofres e security cabinets exigem Master Key, não Decoder.\n' +
+        '• Calcula a defesa total e arredonda para cima o número de Decoders necessário.'
+      )
+      .addFields(
+        { name: 'Fonte — Decoders', value: '[MetaForge · How to Get Decoders](https://metaforge.app/rob-run/how-to-get-decoders-in-rob-run)', inline: false },
+        { name: 'Fonte — Raiding', value: '[MetaForge · Base Defence & Raiding](https://metaforge.app/rob-run/base-defence-and-raiding-in-rob-run)', inline: false }
+      );
+    try {
+      const decoderMessage = await decoderRoom.send({
+        embeds: [decoderDetails, ...decoderImages, defenceEmbed, raidNotes],
+        allowedMentions: { parse: [] }
+      });
+      setBotSetting('tdcc_decoders_guide_message_id', decoderMessage.id);
+      await decoderMessage.pin('Guia visual TDCC Raid Decoders').catch(() => {});
+      console.log('Published TDCC Decoders guide with 3 original MetaForge images and 12 building defence profiles.');
+    } catch (publishError) {
+      console.error('Could not publish TDCC Decoders guide: ' + publishError.message);
+    }
+  } else if (!decoderRoom) {
+    console.warn('TDCC Decoders guide skipped: #decoders not found.');
+  }
+
   // Publish the community rules once, with a direct channel mention to Conflict Claim.
   const rulesRoom = guild.channels.cache.find(ch =>
     ch.type === ChannelType.GuildText && clean(ch.name) === 'regras'
