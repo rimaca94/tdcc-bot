@@ -2378,18 +2378,38 @@ async function processRobVaultAnnouncement(message) {
       sourceBotId: message.author.id
     };
     const seenKey = 'robvault_seen_' + message.id;
-    if (getBotSetting(seenKey)) return;
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('tdcc_robvault_select_' + message.id)
-        .setLabel('Selecionar este wipe').setEmoji('⏭️').setStyle(ButtonStyle.Primary)
-    );
-    await message.channel.send({
-      content: '🤖 **TDCC · Gestão de servidores**\nAdministração: seleciona este servidor para o próximo wipe.',
-      components: [row],
-      allowedMentions: { parse: [] }
-    });
-    setBotSetting(seenKey, '1');
+    const seenStatus = getBotSetting(seenKey);
+    if (seenStatus === '1' || seenStatus === 'processing') return;
+
+    // Claim this RobVault post synchronously before any network await. This prevents
+    // MessageCreate and startup catch-up from publishing duplicate buttons concurrently.
+    setBotSetting(seenKey, 'processing');
     setBotSetting('robvault_server_' + message.id, JSON.stringify(details));
+    try {
+      // Recover safely if a previous attempt sent the reply but failed before marking it.
+      const recentReplies = await message.channel.messages.fetch({ limit: 10 });
+      const alreadyReplied = recentReplies.some(candidate =>
+        candidate.author?.id === client.user?.id &&
+        candidate.components?.some(actionRow =>
+          actionRow.components?.some(component => component.customId === 'tdcc_robvault_select_' + message.id)
+        )
+      );
+      if (!alreadyReplied) {
+        const row = new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('tdcc_robvault_select_' + message.id)
+            .setLabel('Selecionar este wipe').setEmoji('⏭️').setStyle(ButtonStyle.Primary)
+        );
+        await message.channel.send({
+          content: '🤖 **TDCC · Gestão de servidores**\nAdministração: seleciona este servidor para o próximo wipe.',
+          components: [row],
+          allowedMentions: { parse: [] }
+        });
+      }
+      setBotSetting(seenKey, '1');
+    } catch (sendError) {
+      setBotSetting(seenKey, 'error');
+      throw sendError;
+    }
     console.log('RobVault server announcement detected: ' + serverName);
   } catch (error) {
     console.error('RobVault announcement handler failed:', error);
