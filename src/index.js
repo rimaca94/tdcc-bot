@@ -138,7 +138,7 @@ db.prepare("SELECT * FROM game_details WHERE settlement IS NOT NULL AND district
 });
 
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildInvites, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMembers] });
+const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildInvites, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMembers, GatewayIntentBits.MessageContent] });
 const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
 const commands = [
   { name: 'wipe-start', description: 'Criar um wipe de 7 dias por defeito (apenas Líder)', options: [
@@ -1173,11 +1173,19 @@ function serverInfoEmbed(kind) {
       .setFooter({ text: 'TDCC · Atualizado automaticamente quando a sessão atual é iniciada ou terminada' });
   }
   const nextServer = getBotSetting('next_game_server');
+  const nextDetailsRaw = getBotSetting('next_game_server_details');
+  let nextDetails = null;
+  try { nextDetails = nextDetailsRaw ? JSON.parse(nextDetailsRaw) : null; } catch {}
+
   const updatedAt = getBotSetting('next_game_server_updated_at');
   const updatedBy = getBotSetting('next_game_server_updated_by');
   return new EmbedBuilder().setColor(nextServer ? 0xD99B43 : 0x65727C).setTitle('⏭️ PRÓXIMO SERVER')
     .setDescription(nextServer
-      ? '**Próximo server previsto:** `' + nextServer + '`\\n**Atualizado em:** ' + (updatedAt ? formatRaidDate(updatedAt) : '—') +
+      ? '**Próximo server previsto:** `' + nextServer + '`' +
+        (nextDetails ? '\\n**Região:** ' + (nextDetails.region || '—') + '\\n**Tipo:** ' + (nextDetails.type || '—') +
+          (nextDetails.onlineUntil ? '\\n**Online até:** ' + nextDetails.onlineUntil : '') +
+          (nextDetails.opened ? '\\n**Aberto:** ' + nextDetails.opened : '') : '') +
+        '\\n**Atualizado em:** ' + (updatedAt ? formatRaidDate(updatedAt) : '—') +
         (updatedBy ? '\\n**Definido por:** <@' + updatedBy + '>' : '')
       : '**Ainda não foi definido um próximo server.**\\nUm Líder/Officer pode atualizá-lo com `/server-next`.')
     .setFooter({ text: 'TDCC · Informação atualizada automaticamente' });
@@ -2084,7 +2092,7 @@ async function handleCommand(i) {
   }
   if (cmd === 'server-next-clear') {
     if (!(await hasAnyRole(i, staffNames)) && !isCrownAdmin(commandMember)) return i.reply({ ephemeral: true, content: 'Só a coroa, administradores, Líderes ou Officers podem limpar o próximo server.' });
-    db.prepare("DELETE FROM bot_settings WHERE key IN ('next_game_server','next_game_server_updated_by','next_game_server_updated_at')").run();
+    db.prepare("DELETE FROM bot_settings WHERE key IN ('next_game_server','next_game_server_updated_by','next_game_server_updated_at','next_game_server_details')").run();
     await refreshServerInfoPanels(i.guild);
     return i.reply({ ephemeral: true, content: 'O próximo server foi limpo e o painel em #proximo-server foi atualizado.' });
   }
@@ -2322,9 +2330,78 @@ async function handleCommand(i) {
   }
 }
 
+// RobVault server announcements are read from the #servers catalogue. Original posts are never edited.
+client.on(Events.MessageCreate, async message => {
+  try {
+    if (!message.guild || !message.author?.bot || message.author.id === client.user?.id) return;
+    const channelKey = normalizeChannelName(message.channel?.name || '').replace(/[^a-z0-9]/g, '');
+    if (!['servers', 'server'].includes(channelKey)) return;
+    const embeds = message.embeds || [];
+    const sourceEmbed = embeds.find(e => /new server online/i.test([e.title, e.description, e.author?.name].filter(Boolean).join(' ')));
+    if (!sourceEmbed) return;
+    const textContent = [sourceEmbed.title, sourceEmbed.description, ...sourceEmbed.fields.map(f => f.name + ' ' + f.value)].filter(Boolean).join('\n');
+    const serverMatch = textContent.match(/Server:\\s*`?([^\\n`]+)`?/i);
+    const titleMatch = textContent.match(/New server online:\\s*([^\\n]+)/i);
+    const untilMatch = textContent.match(/Online until:\\s*([^\\n]+)/i);
+    const openedMatch = textContent.match(/Opened:\\s*([^\\n]+)/i);
+    if (!serverMatch || !titleMatch) return;
+    const serverName = serverMatch[1].trim();
+    const [region, ...typeParts] = titleMatch[1].split(/[·•]/).map(x => x.trim());
+    const details = {
+      server: serverName,
+      region: region || '',
+      type: typeParts.join(' · '),
+      onlineUntil: untilMatch?.[1]?.trim() || '',
+      opened: openedMatch?.[1]?.trim() || '',
+      sourceMessageId: message.id,
+      sourceChannelId: message.channelId,
+      sourceBotId: message.author.id
+    };
+    const seenKey = 'robvault_seen_' + message.id;
+    if (getBotSetting(seenKey)) return;
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('tdcc_robvault_select_' + message.id)
+        .setLabel('Selecionar este wipe').setEmoji('⏭️').setStyle(ButtonStyle.Primary)
+    );
+    await message.channel.send({
+      content: '🤖 **TDCC · Gestão de servidores**\nAdministração: seleciona este servidor para o próximo wipe.',
+      components: [row],
+      allowedMentions: { parse: [] }
+    });
+    setBotSetting(seenKey, '1');
+    setBotSetting('robvault_server_' + message.id, JSON.stringify(details));
+    console.log('RobVault server announcement detected: ' + serverName);
+  } catch (error) {
+    console.error('RobVault announcement handler failed:', error);
+  }
+});
+
 client.on(Events.InteractionCreate, async i => {
   try {
     if (i.isChatInputCommand()) return await handleCommand(i);
+
+    if (i.isButton() && i.customId.startsWith('tdcc_robvault_select_')) {
+      if (!i.guild) return i.reply({ ephemeral: true, content: 'Esta ação só está disponível no servidor TDCC.' });
+      const member = await i.guild.members.fetch({ user: i.user.id, force: true });
+      if (!(await hasAnyRole({ member }, staffNames)) && !isCrownAdmin(member)) {
+        return i.reply({ ephemeral: true, content: 'Só a coroa, administradores, Líderes ou Officers podem selecionar o próximo servidor.' });
+      }
+      await i.deferReply({ ephemeral: true });
+      const sourceId = i.customId.slice('tdcc_robvault_select_'.length);
+      let details = null;
+      try { details = JSON.parse(getBotSetting('robvault_server_' + sourceId) || 'null'); } catch {}
+      if (!details) return i.editReply('Não encontrei os dados desta publicação do RobVault. Pede a um admin para verificar.');
+      const previous = getBotSetting('next_game_server');
+      const now = new Date().toISOString();
+      setBotSetting('next_game_server', details.server);
+      setBotSetting('next_game_server_details', JSON.stringify(details));
+      setBotSetting('next_game_server_updated_by', i.user.id);
+      setBotSetting('next_game_server_updated_at', now);
+      await refreshServerInfoPanels(i.guild);
+      return i.editReply('⏭️ Próximo servidor atualizado para **' + details.server + '** (' + details.region + ' · ' + details.type + ').' +
+        (previous && previous !== details.server ? '\\nServidor anterior substituído: **' + previous + '**.' : '') +
+        '\\nO servidor atual não foi alterado.');
+    }
 
     if (i.isButton() && i.customId === 'tdcc_apply_open') {
       if (!i.guild) return i.reply({ ephemeral: true, content: 'This form is only available in the TDCC server.' });
