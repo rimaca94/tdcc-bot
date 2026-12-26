@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import sharp from 'sharp';
 import Database from 'better-sqlite3';
 import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder,
@@ -1316,134 +1317,341 @@ async function publishTdccMetaForgeGuides(guild) {
   const recipeTierLabel = { unique: 'UNIQUE', rare: 'RARE', standard: 'COLLECTION' };
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-  if (collectionRoom) {
-    if (!getBotSetting('tdcc_collections_index_message_id')) {
-      const indexMessage = await collectionRoom.send({
-        embeds: [new EmbedBuilder().setColor(0x16A6B8)
-          .setTitle('🧩 TDCC — COLLECTIONS')
-          .setDescription('Guia visual com as **34 receitas** de ROB RUN. Cada publicação mostra os itens necessários, as quantidades, as imagens originais do MetaForge e os valores indicados para os itens e para a crate.')
-          .addFields(
-            { name: '🟠 Unique Collection Crate', value: '10 receitas · $500,000 por crate', inline: true },
-            { name: '🟣 Rare Collection Crate', value: '10 receitas · $150,000 por crate', inline: true },
-            { name: '🔹 Collection Crate', value: '14 receitas · $50,000 por crate', inline: true }
-          )
-          .setURL('https://metaforge.app/rob-run/collections')
-          .setFooter({ text: 'TDCC · Imagens originais: MetaForge' })],
-        allowedMentions: { parse: [] }
-      });
-      setBotSetting('tdcc_collections_index_message_id', indexMessage.id);
-      await indexMessage.pin('Índice do guia TDCC Collections').catch(() => {});
-      console.log('Published TDCC Collections index.');
-    }
 
-    for (let index = 0; index < collectionRecipes.length; index += 1) {
-      const key = 'tdcc_collection_recipe_' + String(index + 1).padStart(2, '0') + '_message_id';
-      if (getBotSetting(key)) continue;
-      const recipe = collectionRecipes[index];
-      const color = recipeColor[recipe.t];
-      const tierLabel = recipeTierLabel[recipe.t];
-      const itemsDescription = recipe.i.map(item => '• **' + item[0] + '** ' + item[1]).join('\n');
-      const recipeEmbed = new EmbedBuilder().setColor(color)
-        .setTitle('🧩 ' + tierLabel + ' COLLECTION · ' + String(index + 1).padStart(2, '0') + '/34')
-        .setDescription(itemsDescription)
-        .addFields(
-          { name: 'Valor dos itens', value: recipe.v, inline: true },
-          { name: 'Valor da crate', value: recipe.c, inline: true },
-          { name: 'Diferença', value: recipe.g, inline: true }
-        )
-        .setURL('https://metaforge.app/rob-run/collections')
-        .setFooter({ text: 'TDCC · Receita ' + (index + 1) + '/34 · Imagens originais MetaForge' });
-      const itemEmbeds = recipe.i.map(item => new EmbedBuilder().setColor(color)
-        .setTitle(item[0] + ' ' + item[1])
-        .setImage(metaForgeItemBase + item[2] + '.webp')
-        .setFooter({ text: 'MetaForge · ' + (index + 1) + '/34' }));
-      try {
-        const published = await collectionRoom.send({
-          content: '📦 **Receita ' + String(index + 1).padStart(2, '0') + '/34**',
-          embeds: [recipeEmbed, ...itemEmbeds],
+  const visualVersion = '3';
+  const visualAssetCache = new Map();
+  const xmlEscape = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+
+  const slugifyMetaForgeItem = value => String(value).normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+  async function fetchMetaForgeImage(url) {
+    const cached = visualAssetCache.get(url);
+    if (cached) return cached;
+    const response = await fetch(url, {
+      headers: { 'User-Agent': 'TDCC Bot/1.0 (Discord community guide; source: metaforge.app)' }
+    });
+    if (!response.ok) throw new Error('MetaForge image returned HTTP ' + response.status + ': ' + url);
+    const buffer = Buffer.from(await response.arrayBuffer());
+    const metadata = await sharp(buffer).metadata();
+    if (!metadata.width || !metadata.height) throw new Error('Invalid image returned by MetaForge: ' + url);
+    visualAssetCache.set(url, buffer);
+    return buffer;
+  }
+
+  async function fetchCollectionItemImage(itemName, fileId) {
+    const cachePath = '/app/data/tdcc-meta-item-' + fileId + '.webp';
+    if (fs.existsSync(cachePath)) {
+      const cached = fs.readFileSync(cachePath);
+      visualAssetCache.set('item:' + fileId, cached);
+      return cached;
+    }
+    const directUrl = metaForgeItemBase + fileId + '.webp';
+    try {
+      const buffer = await fetchMetaForgeImage(directUrl);
+      fs.writeFileSync(cachePath, buffer);
+      visualAssetCache.set('item:' + fileId, buffer);
+      return buffer;
+    } catch (directError) {
+      // If an item filename changed after a patch, resolve the image from its MetaForge item page.
+      const detailUrl = 'https://metaforge.app/rob-run/database/' + slugifyMetaForgeItem(itemName);
+      const pageResponse = await fetch(detailUrl, {
+        headers: { 'User-Agent': 'TDCC Bot/1.0 (Discord community guide; source: metaforge.app)' }
+      });
+      if (!pageResponse.ok) throw directError;
+      const html = await pageResponse.text();
+      const itemLinks = Array.from(html.matchAll(/<a\b[^>]*href=["'](https:\/\/static\.metaforge\.app\/rob-run\/items\/[^"']+\.webp)["'][^>]*>([\s\S]*?)<\/a>/gi));
+      const target = itemLinks.find(match =>
+        match[2].toLowerCase().includes(String(itemName).toLowerCase())
+      ) || itemLinks[0];
+      const imageUrl = target && target[1];
+      if (!imageUrl) throw directError;
+      const buffer = await fetchMetaForgeImage(imageUrl);
+      fs.writeFileSync(cachePath, buffer);
+      visualAssetCache.set('item:' + fileId, buffer);
+      console.warn('MetaForge item image resolved via item page: ' + itemName + ' -> ' + imageUrl);
+      return buffer;
+    }
+  }
+
+  async function mapWithLimit(items, limit, fn) {
+    const output = new Array(items.length);
+    let next = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (true) {
+        const index = next++;
+        if (index >= items.length) return;
+        output[index] = await fn(items[index], index);
+      }
+    });
+    await Promise.all(workers);
+    return output;
+  }
+
+  function wrapSvgText(value, maxChars) {
+    const words = String(value).split(/\s+/);
+    const lines = [];
+    let line = '';
+    for (const word of words) {
+      const candidate = line ? line + ' ' + word : word;
+      if (candidate.length > maxChars && line) {
+        lines.push(line);
+        line = word;
+      } else line = candidate;
+    }
+    if (line) lines.push(line);
+    return lines;
+  }
+
+  function svgTextLines(value, x, y, maxChars, fontSize, color, weight, anchor) {
+    const lines = wrapSvgText(value, maxChars).slice(0, 3);
+    return lines.map((line, index) =>
+      '<text x="' + x + '" y="' + (y + index * (fontSize + 4)) +
+      '" text-anchor="' + (anchor || 'middle') + '" font-family="Arial, Helvetica, sans-serif" font-size="' +
+      fontSize + '" font-weight="' + (weight || 500) + '" fill="' + color + '">' +
+      xmlEscape(line) + '</text>'
+    ).join('');
+  }
+
+  async function createCollectionImage(recipes, category) {
+    const width = 1800;
+    const margin = 44;
+    const gapX = 28;
+    const gapY = 22;
+    const headerHeight = 230;
+    const cardHeight = 405;
+    const cardWidth = (width - margin * 2 - gapX) / 2;
+    const rowCount = Math.ceil(recipes.length / 2);
+    const height = headerHeight + rowCount * cardHeight + (rowCount - 1) * gapY + 62;
+    const svg = [];
+    svg.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '">');
+    svg.push('<defs><linearGradient id="top" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#181c25"/><stop offset="1" stop-color="#101319"/></linearGradient></defs>');
+    svg.push('<rect width="100%" height="100%" fill="#0b0d12"/>');
+    svg.push('<rect x="28" y="24" width="' + (width - 56) + '" height="178" rx="26" fill="url(#top)" stroke="' + category.accent + '" stroke-width="3"/>');
+    svg.push('<text x="66" y="88" font-family="Arial, Helvetica, sans-serif" font-size="54" font-weight="800" fill="#f4f6fb">TDCC · ' + xmlEscape(category.title) + '</text>');
+    svg.push('<text x="68" y="143" font-family="Arial, Helvetica, sans-serif" font-size="27" font-weight="600" fill="' + category.accent + '">' +
+      recipes.length + ' COLEÇÕES  ·  ' + xmlEscape(category.crateLabel) + '  ·  ' + xmlEscape(category.crateValue) + '</text>');
+    svg.push('<text x="68" y="183" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#aeb6c4">Itens lado a lado · quantidades · valor dos itens · crate · ganho</text>');
+
+    for (let index = 0; index < recipes.length; index += 1) {
+      const recipe = recipes[index];
+      const column = index % 2;
+      const row = Math.floor(index / 2);
+      const x = margin + column * (cardWidth + gapX);
+      const y = headerHeight + row * (cardHeight + gapY);
+      svg.push('<rect x="' + x + '" y="' + y + '" width="' + cardWidth + '" height="' + cardHeight + '" rx="22" fill="#151922" stroke="#303846" stroke-width="2"/>');
+      svg.push('<rect x="' + x + '" y="' + y + '" width="9" height="' + cardHeight + '" rx="4" fill="' + category.accent + '"/>');
+      svg.push('<text x="' + (x + 30) + '" y="' + (y + 40) + '" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="' + category.accent + '">COLEÇÃO ' + String(index + 1).padStart(2, '0') + '</text>');
+
+      const innerX = x + 24;
+      const innerWidth = cardWidth - 48;
+      const cellWidth = innerWidth / recipe.i.length;
+      const imageSize = recipe.i.length === 4 ? 94 : 104;
+      for (let itemIndex = 0; itemIndex < recipe.i.length; itemIndex += 1) {
+        const item = recipe.i[itemIndex];
+        const cellX = innerX + itemIndex * cellWidth;
+        const iconX = cellX + (cellWidth - imageSize) / 2;
+        const iconY = y + 58;
+        const buffer = visualAssetCache.get('item:' + item[2]);
+        if (!buffer) throw new Error('Missing cached image for ' + item[0]);
+        svg.push('<rect x="' + iconX + '" y="' + iconY + '" width="' + imageSize + '" height="' + imageSize + '" rx="13" fill="#222936" stroke="#4b5565" stroke-width="1.5"/>');
+        svg.push('<image href="data:image/webp;base64,' + buffer.toString('base64') + '" x="' + (iconX + 6) + '" y="' + (iconY + 6) + '" width="' + (imageSize - 12) + '" height="' + (imageSize - 12) + '" preserveAspectRatio="xMidYMid meet"/>');
+        const label = item[0] + (item[1] !== '×1' ? ' ' + item[1] : '');
+        svg.push(svgTextLines(label, cellX + cellWidth / 2, y + 184, recipe.i.length === 4 ? 17 : 22, 17, '#e1e6ef', 600, 'middle'));
+      }
+
+      svg.push('<line x1="' + (x + 24) + '" y1="' + (y + 270) + '" x2="' + (x + cardWidth - 24) + '" y2="' + (y + 270) + '" stroke="#303846" stroke-width="2"/>');
+      const stats = [
+        { label: 'ITENS VENDIDOS', value: recipe.v, color: '#e5e9f1' },
+        { label: 'VALOR DA CRATE', value: recipe.c, color: '#e5e9f1' },
+        { label: 'GANHO', value: recipe.g, color: '#ff9b50' }
+      ];
+      const statWidth = (cardWidth - 48) / 3;
+      stats.forEach((stat, statIndex) => {
+        const sx = x + 24 + statIndex * statWidth + statWidth / 2;
+        svg.push('<text x="' + sx + '" y="' + (y + 313) + '" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="600" fill="#9ca6b7">' + stat.label + '</text>');
+        svg.push('<text x="' + sx + '" y="' + (y + 358) + '" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="800" fill="' + stat.color + '">' + xmlEscape(stat.value) + '</text>');
+      });
+    }
+    svg.push('<text x="' + (width / 2) + '" y="' + (height - 20) + '" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" fill="#8f99a9">TDCC · Imagens originais e dados: MetaForge.app</text>');
+    svg.push('</svg>');
+    const cacheFile = '/app/data/tdcc-' + category.key + '-collections-' + visualVersion + '.png';
+    if (fs.existsSync(cacheFile)) return fs.readFileSync(cacheFile);
+    const image = await sharp(Buffer.from(svg.join(''))).png({ compressionLevel: 9 }).toBuffer();
+    fs.writeFileSync(cacheFile, image);
+    return image;
+  }
+
+  async function createDecoderCheatSheet() {
+    const width = 1800;
+    const margin = 44;
+    const gapX = 28;
+    const gapY = 22;
+    const headerHeight = 360;
+    const cardHeight = 286;
+    const cardWidth = (width - margin * 2 - gapX) / 2;
+    const decoderIcons = await Promise.all(['decoder_1.webp','decoder_2.webp','decoder_3.webp'].map(file =>
+      fetchMetaForgeImage(metaForgeDecoderBase + file)
+    ));
+    const decoders = [
+      { name: 'GREEN DECODER', desc: 'Standard / Basic', color: '#27c45b', image: decoderIcons[0] },
+      { name: 'PURPLE DECODER', desc: 'Advanced / Medium', color: '#b04be8', image: decoderIcons[1] },
+      { name: 'GOLD DECODER', desc: 'Legendary / High', color: '#f4bd38', image: decoderIcons[2] }
+    ];
+    const buildings = [
+      { name:'TRAILER', rows:[[5,2,1],[14,5,3],[32,11,7],[50,17,10]] },
+      { name:'PLANTATION', rows:[[5,2,1],[14,5,3],[32,11,7],[50,17,10]] },
+      { name:'METAL FENCE', rows:[[5,2,1],[11,4,3],[23,8,5],[35,12,7]] },
+      { name:'WAREHOUSE', rows:[[10,4,2],[25,9,5],[55,19,11],[85,29,17]] },
+      { name:'SMALL HOUSE', rows:[[15,5,3],[42,14,9],[96,32,20],[150,50,30]] },
+      { name:'CHAIN-LINK FENCE', rows:[[2,1,1],[5,2,1],[11,4,3],[17,6,4]] },
+      { name:'LABORATORY', rows:[[3,1,1],[9,3,2],[21,7,5],[33,11,7]] },
+      { name:'CONCRETE FENCE', rows:[[6,2,2],[18,6,4],[42,13,9],[55,22,11]] },
+      { name:'WORKSHOP', rows:[[5,2,1],[14,5,3],[32,11,7],[50,17,10]] },
+      { name:'GARAGE', rows:[[4,2,1],[10,4,2],[22,8,5],[34,12,7]] }
+    ];
+    const levelLabels = [
+      { name:'SEM PROTEÇÃO', color:'#a7afbb' },
+      { name:'GREEN FUSE', color:'#27c45b' },
+      { name:'PURPLE FUSE', color:'#b04be8' },
+      { name:'GOLD FUSE', color:'#f4bd38' }
+    ];
+    const height = headerHeight + 5 * cardHeight + 4 * gapY + 58;
+    const svg = [];
+    svg.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '">');
+    svg.push('<rect width="100%" height="100%" fill="#0b0d12"/>');
+    svg.push('<rect x="28" y="24" width="' + (width - 56) + '" height="308" rx="26" fill="#151922" stroke="#394252" stroke-width="2"/>');
+    svg.push('<text x="65" y="90" font-family="Arial, Helvetica, sans-serif" font-size="56" font-weight="900" font-style="italic" fill="#f4f6fb">TDCC · DECODER CHEAT SHEET</text>');
+    svg.push('<text x="68" y="143" font-family="Arial, Helvetica, sans-serif" font-size="27" font-weight="700" fill="#f05a61">QUANTOS DECODERS PRECISAS?</text>');
+    svg.push('<text x="68" y="184" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#aeb6c4">Quantidade por edifício e nível de proteção</text>');
+    decoders.forEach((decoder, index) => {
+      const x = 70 + index * 560;
+      svg.push('<rect x="' + x + '" y="218" width="510" height="90" rx="18" fill="#202631" stroke="' + decoder.color + '" stroke-width="2"/>');
+      svg.push('<image href="data:image/webp;base64,' + decoder.image.toString('base64') + '" x="' + (x + 18) + '" y="226" width="74" height="74" preserveAspectRatio="xMidYMid meet"/>');
+      svg.push('<text x="' + (x + 112) + '" y="254" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="800" fill="' + decoder.color + '">' + decoder.name + '</text>');
+      svg.push('<text x="' + (x + 112) + '" y="284" font-family="Arial, Helvetica, sans-serif" font-size="17" fill="#c6ced9">' + decoder.desc + '</text>');
+    });
+
+    buildings.forEach((building, index) => {
+      const column = index % 2;
+      const row = Math.floor(index / 2);
+      const x = margin + column * (cardWidth + gapX);
+      const y = headerHeight + row * (cardHeight + gapY);
+      svg.push('<rect x="' + x + '" y="' + y + '" width="' + cardWidth + '" height="' + cardHeight + '" rx="20" fill="#151922" stroke="#303846" stroke-width="2"/>');
+      svg.push('<text x="' + (x + 28) + '" y="' + (y + 48) + '" font-family="Arial, Helvetica, sans-serif" font-size="27" font-weight="900" fill="#f4f6fb">' + building.name + '</text>');
+      svg.push('<line x1="' + (x + 26) + '" y1="' + (y + 63) + '" x2="' + (x + cardWidth - 26) + '" y2="' + (y + 63) + '" stroke="#303846" stroke-width="2"/>');
+      const labelW = 220;
+      const valueW = (cardWidth - labelW - 54) / 3;
+      const rowY = y + 80;
+      building.rows.forEach((values, rowIndex) => {
+        const ry = rowY + rowIndex * 48;
+        svg.push('<rect x="' + (x + 25) + '" y="' + (ry - 24) + '" width="5" height="34" rx="2" fill="' + levelLabels[rowIndex].color + '"/>');
+        svg.push('<text x="' + (x + 42) + '" y="' + (ry + 1) + '" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" fill="' + levelLabels[rowIndex].color + '">' + levelLabels[rowIndex].name + '</text>');
+        values.forEach((value, decoderIndex) => {
+          const bx = x + labelW + decoderIndex * valueW + 9;
+          const by = ry - 22;
+          const color = decoders[decoderIndex].color;
+          svg.push('<rect x="' + bx + '" y="' + by + '" width="' + (valueW - 16) + '" height="34" rx="9" fill="' + color + '" fill-opacity="0.18" stroke="' + color + '" stroke-width="1.5"/>');
+          svg.push('<text x="' + (bx + (valueW - 16) / 2) + '" y="' + (by + 24) + '" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="900" fill="' + color + '">' + value + '</text>');
+        });
+      });
+    });
+    svg.push('<text x="' + (width / 2) + '" y="' + (height - 18) + '" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" fill="#8f99a9">TDCC · Guia visual para raids</text>');
+    svg.push('</svg>');
+    const cacheFile = '/app/data/tdcc-decoders-cheatsheet-' + visualVersion + '.png';
+    if (fs.existsSync(cacheFile)) return fs.readFileSync(cacheFile);
+    const image = await sharp(Buffer.from(svg.join(''))).png({ compressionLevel: 9 }).toBuffer();
+    fs.writeFileSync(cacheFile, image);
+    return image;
+  }
+
+  if (getBotSetting('tdcc_visual_guides_version') !== visualVersion) {
+    try {
+      const allItems = Array.from(new Map(collectionRecipes.flatMap(recipe =>
+        recipe.i.map(item => [item[2], item[0]])
+      )).entries());
+      await mapWithLimit(allItems, 8, async ([fileId, itemName]) => {
+        await fetchCollectionItemImage(itemName, fileId);
+        return fileId;
+      });
+
+      const categories = [
+        { key:'purple', type:'rare', title:'COLEÇÕES ROXAS', crateLabel:'RARE COLLECTION CRATE', crateValue:'$150,000', accent:'#b65cff' },
+        { key:'legendary', type:'unique', title:'COLEÇÕES LENDÁRIAS', crateLabel:'UNIQUE COLLECTION CRATE', crateValue:'$500,000', accent:'#edb83f' },
+        { key:'green', type:'standard', title:'COLEÇÕES VERDES', crateLabel:'COLLECTION CRATE', crateValue:'$50,000', accent:'#32c86a' }
+      ];
+      const collectionImages = new Map();
+      for (const category of categories) {
+        const recipes = collectionRecipes.filter(recipe => recipe.t === category.type);
+        if (!recipes.length) throw new Error('No recipes found for category ' + category.key);
+        const image = await createCollectionImage(recipes, category);
+        collectionImages.set(category.key, { category, image, count: recipes.length });
+      }
+      const decoderImage = await createDecoderCheatSheet();
+
+      if (collectionRoom) {
+        for (const key of ['purple','legendary','green']) {
+          const settingKey = 'tdcc_visual_collections_' + key + '_message_id';
+          if (getBotSetting(settingKey)) continue;
+          const item = collectionImages.get(key);
+          const filename = 'TDCC-Collections-' + key + '.png';
+          const message = await collectionRoom.send({
+            content: '**' + item.category.title + '** · ' + item.count + ' conjuntos\n' +
+              'Imagens dos itens lado a lado · quantidades e valores incluídos.\n' +
+              'Fonte: https://metaforge.app/rob-run/collections',
+            files: [{ attachment: item.image, name: filename }],
+            allowedMentions: { parse: [] }
+          });
+          setBotSetting(settingKey, message.id);
+          await message.pin('Guia visual TDCC ' + item.category.title).catch(() => {});
+          console.log('Published TDCC visual collection sheet ' + key + ': ' + item.count + ' recipes · ' + message.url);
+        }
+      } else {
+        console.warn('TDCC visual Collections skipped: #itens-da-colecao not found.');
+      }
+
+      if (decoderRoom && !getBotSetting('tdcc_visual_decoders_message_id')) {
+        const message = await decoderRoom.send({
+          content: '**🔓 TDCC — DECODER CHEAT SHEET**\n' +
+            'Uma imagem para abrir e consultar as quantidades por edifício e nível de proteção.\n' +
+            'Fonte das imagens dos Decoders: MetaForge.',
+          files: [{ attachment: decoderImage, name: 'TDCC-Decoder-Cheat-Sheet.png' }],
           allowedMentions: { parse: [] }
         });
-        setBotSetting(key, published.id);
-        console.log('Published TDCC collection recipe ' + (index + 1) + '/34: ' + recipe.i.map(x => x[0]).join(', '));
-        await delay(350);
-      } catch (publishError) {
-        console.error('Could not publish TDCC collection recipe ' + (index + 1) + ': ' + publishError.message);
+        setBotSetting('tdcc_visual_decoders_message_id', message.id);
+        await message.pin('Guia visual TDCC Decoders').catch(() => {});
+        console.log('Published TDCC decoder cheat sheet: ' + message.url);
       }
-    }
-  } else {
-    console.warn('TDCC Collections guide skipped: #itens-da-colecao not found.');
-  }
 
-  if (decoderRoom && !getBotSetting('tdcc_decoders_guide_message_id')) {
-    const decoderDetails = new EmbedBuilder().setColor(0x16A6B8)
-      .setTitle('🔓 TDCC — RAID DECODERS')
-      .setDescription(
-        '**UNCOMMON — 1 ponto** · $1,000 · Loot aleatório\n' +
-        '**EPIC — 3 pontos** · $5,000 · Barter: 3× Uncommon + $10,000 ou 1× Action Camera (II) completa\n' +
-        '**LEGENDARY — 5 pontos** · $40,000 · Loot aleatório\n\n' +
-        'Cada instalação demora **12 segundos** e consome o Decoder.'
-      )
-      .setURL('https://metaforge.app/rob-run/how-to-get-decoders-in-rob-run')
-      .setFooter({ text: 'TDCC · Imagens originais: MetaForge' });
-    const decoderImages = [
-      new EmbedBuilder().setColor(0x16A6B8).setTitle('Uncommon Decoder · 1 ponto')
-        .setImage(metaForgeDecoderBase + 'decoder_1.webp'),
-      new EmbedBuilder().setColor(0x16A6B8).setTitle('Epic Decoder · 3 pontos')
-        .setImage(metaForgeDecoderBase + 'decoder_2.webp'),
-      new EmbedBuilder().setColor(0x16A6B8).setTitle('Legendary Decoder · 5 pontos')
-        .setImage(metaForgeDecoderBase + 'decoder_3.webp')
-    ];
-    const defenceRows = [
-      ['Trailer','5','9','50','5 / 2 / 1','50 / 17 / 10'],
-      ['Small House','15','27','150','15 / 5 / 3','150 / 50 / 30'],
-      ['Mansion','30','42','240','30 / 10 / 6','240 / 80 / 48'],
-      ['Car Garage','4','6','34','4 / 2 / 1','34 / 12 / 7'],
-      ['Large Car Garage','6','12','66','6 / 2 / 2','66 / 22 / 14'],
-      ['Warehouse','10','15','85','10 / 4 / 2','85 / 29 / 17'],
-      ['Workshop','5','9','50','5 / 2 / 1','50 / 17 / 10'],
-      ['Grow Room','5','9','50','5 / 2 / 1','50 / 17 / 10'],
-      ['Chemical Laboratory','3','6','33','3 / 1 / 1','33 / 11 / 7'],
-      ['Mesh Fence','2','3','17','2 / 1 / 1','17 / 6 / 4'],
-      ['Metal Fence','5','6','35','5 / 2 / 1','35 / 12 / 7'],
-      ['Concrete Fence','10','9','55','10 / 4 / 2','55 / 19 / 11']
-    ];
-    const defenceEmbed = new EmbedBuilder().setColor(0x16A6B8)
-      .setTitle('🏠 Quantos Decoders levar?')
-      .setDescription(
-        '**Ordem dos valores: Uncommon / Epic / Legendary**\n\n' +
-        defenceRows.map(row => '**' + row[0] + '** · Base ' + row[1] + ' · Slots ' + row[2] + ' · Máx. ' + row[3] +
-          '\nSem Fuses: ' + row[4] + '\nTodas Legendary: ' + row[5]).join('\n\n') +
-        '\n\n**Farm Fence:** não pode ser hackeada.'
-      )
-      .setFooter({ text: 'MetaForge · Defesa base e defesa máxima' });
-    const raidNotes = new EmbedBuilder().setColor(0xD6A83B)
-      .setTitle('⚠️ Antes de invadir')
-      .setDescription(
-        '• Fuses: Uncommon +1 · Epic +3 · Legendary +5 · Exotic +20 pontos.\n' +
-        '• Um Bunker próximo acrescenta 3 pontos de defesa.\n' +
-        '• As Fuses sobrevivem ao hack; a defesa pode ser reparada pelo proprietário.\n' +
-        '• Cofres e security cabinets exigem Master Key, não Decoder.\n' +
-        '• Calcula a defesa total e arredonda para cima o número de Decoders necessário.'
-      )
-      .addFields(
-        { name: 'Fonte — Decoders', value: '[MetaForge · How to Get Decoders](https://metaforge.app/rob-run/how-to-get-decoders-in-rob-run)', inline: false },
-        { name: 'Fonte — Raiding', value: '[MetaForge · Base Defence & Raiding](https://metaforge.app/rob-run/base-defence-and-raiding-in-rob-run)', inline: false }
-      );
-    try {
-      const decoderMessage = await decoderRoom.send({
-        embeds: [decoderDetails, ...decoderImages, defenceEmbed, raidNotes],
-        allowedMentions: { parse: [] }
-      });
-      setBotSetting('tdcc_decoders_guide_message_id', decoderMessage.id);
-      await decoderMessage.pin('Guia visual TDCC Raid Decoders').catch(() => {});
-      console.log('Published TDCC Decoders guide with 3 original MetaForge images and 12 building defence profiles.');
-    } catch (publishError) {
-      console.error('Could not publish TDCC Decoders guide: ' + publishError.message);
+      // Remove old long-form posts only after all replacement image posts exist.
+      const botUserId = client.user.id;
+      const oldCollectionIds = [
+        getBotSetting('tdcc_collections_index_message_id'),
+        ...Array.from({ length: 34 }, (_, index) =>
+          getBotSetting('tdcc_collection_recipe_' + String(index + 1).padStart(2, '0') + '_message_id')
+        )
+      ].filter(Boolean);
+      for (const messageId of oldCollectionIds) {
+        const oldMessage = await collectionRoom?.messages.fetch(messageId).catch(() => null);
+        if (oldMessage && oldMessage.author.id === botUserId) {
+          await oldMessage.delete().catch(error => console.warn('Could not remove old collection post ' + messageId + ': ' + error.message));
+        }
+      }
+      const oldDecoderId = getBotSetting('tdcc_decoders_guide_message_id');
+      if (decoderRoom && oldDecoderId) {
+        const oldDecoderMessage = await decoderRoom.messages.fetch(oldDecoderId).catch(() => null);
+        if (oldDecoderMessage && oldDecoderMessage.author.id === botUserId) {
+          await oldDecoderMessage.delete().catch(error => console.warn('Could not remove old decoder post: ' + error.message));
+        }
+      }
+      setBotSetting('tdcc_visual_guides_version', visualVersion);
+      console.log('TDCC visual guides v' + visualVersion + ' published and old long-form messages removed.');
+    } catch (visualError) {
+      console.error('Could not publish TDCC visual guides: ' + (visualError.stack || visualError.message));
     }
-  } else if (!decoderRoom) {
-    console.warn('TDCC Decoders guide skipped: #decoders not found.');
   }
-
 
 }
 
