@@ -1260,93 +1260,9 @@ async function ensureServerInfoChannels(guild, accessRoles, botRoles) {
   }
   console.log('Server info channels ready: current=' + current.name + ', next=' + next.name + '.');
 }
-async function ensureTdccFaq(guild) {
+
+async function publishTdccMetaForgeGuides(guild) {
   const clean = value => normalizeChannelName(value).replace(/[^a-z0-9]/g, '');
-  await guild.roles.fetch();
-  await guild.channels.fetch();
-
-  // FAQs is a CATEGORY containing four separate, initially empty text rooms.
-  let category = guild.channels.cache.find(ch =>
-    ch.type === ChannelType.GuildCategory && ['faqs', 'faq', 'perguntasfrequentes'].includes(clean(ch.name))
-  );
-  if (!category) {
-    category = await guild.channels.create({
-      name: '📚・FAQs',
-      type: ChannelType.GuildCategory,
-      reason: 'Criar categoria FAQs TDCC com quatro salas temáticas'
-    });
-  }
-
-  const me = await guild.members.fetchMe();
-  const everyone = guild.roles.everyone;
-  const accessRoles = new Map();
-  for (const alias of tdccRoomMembershipAliases) {
-    const role = guild.roles.cache.find(role => role.name === alias);
-    if (role) accessRoles.set(role.id, role);
-  }
-  for (const alias of [...leaderNames, ...officerNames, 'Administrator', 'Admin']) {
-    const role = guild.roles.cache.find(role => role.name === alias);
-    if (role) accessRoles.set(role.id, role);
-  }
-
-  await category.permissionOverwrites.edit(everyone, {
-    ViewChannel: false, SendMessages: false
-  }, 'FAQs reservadas a membros TDCC');
-  for (const role of accessRoles.values()) {
-    await category.permissionOverwrites.edit(role, {
-      ViewChannel: true, ReadMessageHistory: true, SendMessages: false
-    }, 'Permitir consulta das FAQs aos membros TDCC');
-  }
-  for (const role of me.roles.cache.values()) {
-    if (role.id === everyone.id) continue;
-    await category.permissionOverwrites.edit(role, {
-      ViewChannel: true, ReadMessageHistory: true, SendMessages: true,
-      EmbedLinks: true, ManageMessages: true
-    }, 'Permitir ao TDCC Bot gerir as salas FAQ');
-  }
-
-  const rooms = [
-    { name: '🧩・itens-da-colecao', aliases: ['itensd coleção','itensd acolecao','itensd acolecao','itensdacolecao','colecao','collection-items'] },
-    { name: '🔓・decoders', aliases: ['decoders'] },
-    { name: '📜・regras', aliases: ['regras','rules'] },
-    { name: '💬・know-how-discord', aliases: ['knowhowdiscord','knowhow','discord-how-to'] }
-  ];
-  for (const spec of rooms) {
-    let room = guild.channels.cache.find(ch =>
-      ch.type === ChannelType.GuildText &&
-      (clean(ch.name) === clean(spec.name) || spec.aliases.includes(clean(ch.name)))
-    );
-    if (!room) {
-      room = await guild.channels.create({
-        name: spec.name,
-        type: ChannelType.GuildText,
-        parent: category.id,
-        reason: 'Criar sala FAQ TDCC: ' + spec.name
-      });
-    } else if (room.parentId !== category.id) {
-      await room.setParent(category.id, {
-        lockPermissions: false,
-        reason: 'Organizar sala FAQ na categoria FAQs'
-      });
-    }
-    await room.permissionOverwrites.edit(everyone, {
-      ViewChannel: false, SendMessages: false
-    }, 'FAQs reservadas a membros TDCC');
-    for (const role of accessRoles.values()) {
-      await room.permissionOverwrites.edit(role, {
-        ViewChannel: true, ReadMessageHistory: true, SendMessages: false
-      }, 'Permitir consulta das FAQs aos membros TDCC');
-    }
-    for (const role of me.roles.cache.values()) {
-      if (role.id === everyone.id) continue;
-      await room.permissionOverwrites.edit(role, {
-        ViewChannel: true, ReadMessageHistory: true, SendMessages: true,
-        EmbedLinks: true, ManageMessages: true
-      }, 'Permitir ao TDCC Bot gerir as salas FAQ');
-    }
-  }
-
-
   // Publish the visual MetaForge collections and decoder guides once.
   // Item images are linked directly from MetaForge's original static asset host.
   const collectionRoom = guild.channels.cache.find(ch =>
@@ -1527,6 +1443,96 @@ async function ensureTdccFaq(guild) {
   } else if (!decoderRoom) {
     console.warn('TDCC Decoders guide skipped: #decoders not found.');
   }
+
+
+}
+
+async function ensureTdccFaq(guild) {
+  const clean = value => normalizeChannelName(value).replace(/[^a-z0-9]/g, '');
+  await guild.roles.fetch();
+  await guild.channels.fetch();
+
+  // FAQs is a CATEGORY containing four separate, initially empty text rooms.
+  let category = guild.channels.cache.find(ch =>
+    ch.type === ChannelType.GuildCategory && ['faqs', 'faq', 'perguntasfrequentes'].includes(clean(ch.name))
+  );
+  if (!category) {
+    category = await guild.channels.create({
+      name: '📚・FAQs',
+      type: ChannelType.GuildCategory,
+      reason: 'Criar categoria FAQs TDCC com quatro salas temáticas'
+    });
+  }
+
+  const me = await guild.members.fetchMe();
+  const everyone = guild.roles.everyone;
+  const accessRoles = new Map();
+  for (const alias of tdccRoomMembershipAliases) {
+    const role = guild.roles.cache.find(role => role.name === alias);
+    if (role) accessRoles.set(role.id, role);
+  }
+  for (const alias of [...leaderNames, ...officerNames, 'Administrator', 'Admin']) {
+    const role = guild.roles.cache.find(role => role.name === alias);
+    if (role) accessRoles.set(role.id, role);
+  }
+
+  await category.permissionOverwrites.edit(everyone, {
+    ViewChannel: false, SendMessages: false
+  }, 'FAQs reservadas a membros TDCC');
+  for (const role of accessRoles.values()) {
+    await category.permissionOverwrites.edit(role, {
+      ViewChannel: true, ReadMessageHistory: true, SendMessages: false
+    }, 'Permitir consulta das FAQs aos membros TDCC');
+  }
+  for (const role of me.roles.cache.values()) {
+    if (role.id === everyone.id) continue;
+    await category.permissionOverwrites.edit(role, {
+      ViewChannel: true, ReadMessageHistory: true, SendMessages: true,
+      EmbedLinks: true, ManageMessages: true
+    }, 'Permitir ao TDCC Bot gerir as salas FAQ');
+  }
+
+  const rooms = [
+    { name: '🧩・itens-da-colecao', aliases: ['itensd coleção','itensd acolecao','itensd acolecao','itensdacolecao','colecao','collection-items'] },
+    { name: '🔓・decoders', aliases: ['decoders'] },
+    { name: '📜・regras', aliases: ['regras','rules'] },
+    { name: '💬・know-how-discord', aliases: ['knowhowdiscord','knowhow','discord-how-to'] }
+  ];
+  for (const spec of rooms) {
+    let room = guild.channels.cache.find(ch =>
+      ch.type === ChannelType.GuildText &&
+      (clean(ch.name) === clean(spec.name) || spec.aliases.includes(clean(ch.name)))
+    );
+    if (!room) {
+      room = await guild.channels.create({
+        name: spec.name,
+        type: ChannelType.GuildText,
+        parent: category.id,
+        reason: 'Criar sala FAQ TDCC: ' + spec.name
+      });
+    } else if (room.parentId !== category.id) {
+      await room.setParent(category.id, {
+        lockPermissions: false,
+        reason: 'Organizar sala FAQ na categoria FAQs'
+      });
+    }
+    await room.permissionOverwrites.edit(everyone, {
+      ViewChannel: false, SendMessages: false
+    }, 'FAQs reservadas a membros TDCC');
+    for (const role of accessRoles.values()) {
+      await room.permissionOverwrites.edit(role, {
+        ViewChannel: true, ReadMessageHistory: true, SendMessages: false
+      }, 'Permitir consulta das FAQs aos membros TDCC');
+    }
+    for (const role of me.roles.cache.values()) {
+      if (role.id === everyone.id) continue;
+      await room.permissionOverwrites.edit(role, {
+        ViewChannel: true, ReadMessageHistory: true, SendMessages: true,
+        EmbedLinks: true, ManageMessages: true
+      }, 'Permitir ao TDCC Bot gerir as salas FAQ');
+    }
+  }
+
 
   // Publish the community rules once, with a direct channel mention to Conflict Claim.
   const rulesRoom = guild.channels.cache.find(ch =>
@@ -3134,6 +3140,8 @@ client.once(Events.ClientReady, async c => {
     }
     await syncRaidResponseMembers(guild, guildMembers);
     await ensureTdccRooms(guild);
+    await guild.channels.fetch();
+    await publishTdccMetaForgeGuides(guild);
     await ensureTdccFaq(guild);
     // Catch up on the latest RobVault post(s), including posts made before this deploy.
     const robVaultChannel = guild.channels.cache.find(ch =>
