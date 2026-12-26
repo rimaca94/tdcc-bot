@@ -1633,10 +1633,20 @@ async function publishTdccMetaForgeGuides(guild) {
           getBotSetting('tdcc_collection_recipe_' + String(index + 1).padStart(2, '0') + '_message_id')
         )
       ].filter(Boolean);
-      for (const messageId of oldCollectionIds) {
-        const oldMessage = await collectionRoom?.messages.fetch(messageId).catch(() => null);
-        if (oldMessage && oldMessage.author.id === botUserId) {
-          await oldMessage.delete().catch(error => console.warn('Could not remove old collection post ' + messageId + ': ' + error.message));
+      if (collectionRoom && oldCollectionIds.length) {
+        const fetchedOldMessages = await Promise.all(oldCollectionIds.map(messageId =>
+          collectionRoom.messages.fetch(messageId).catch(() => null)
+        ));
+        const ownedOldMessages = fetchedOldMessages.filter(message =>
+          message && message.author.id === botUserId
+        );
+        if (ownedOldMessages.length) {
+          try {
+            const deleted = await collectionRoom.bulkDelete(ownedOldMessages, true);
+            console.log('Removed ' + deleted.size + ' previous long-form collection messages.');
+          } catch (cleanupError) {
+            console.warn('Could not bulk-remove old collection messages: ' + cleanupError.message);
+          }
         }
       }
       const oldDecoderId = getBotSetting('tdcc_decoders_guide_message_id');
