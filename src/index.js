@@ -1733,6 +1733,76 @@ async function publishTdccMetaForgeGuides(guild) {
   } catch (cleanupError) {
     console.error('TDCC old-guide cleanup failed: ' + cleanupError.message);
   }
+
+  // Publish the community rules as a single visual Discord embed.
+  const rulesRoom = guild.channels.cache.find(ch =>
+    ch.type === ChannelType.GuildText && clean(ch.name) === 'regras'
+  );
+  const conflictClaimRoom = guild.channels.cache.find(ch =>
+    ch.type === ChannelType.GuildText && clean(ch.name) === 'conflictclaim'
+  );
+  const rulesEmbedSetting = 'tdcc_faq_rules_embed_message_id';
+  if (rulesRoom && conflictClaimRoom && !getBotSetting(rulesEmbedSetting)) {
+    const rulesEmbed = new EmbedBuilder()
+      .setColor(0x16A6B8)
+      .setTitle('📜 REGRAS DA COMUNIDADE TDCC')
+      .setDescription(
+        '**Para garantir uma comunidade organizada, respeitosa e funcional, todos os membros devem cumprir estas regras.**\n' +
+        'A participação na TDCC implica respeito pela hierarquia, organização e espírito de equipa.'
+      )
+      .addFields(
+        {
+          name: '01 · RESPEITO PELA HIERARQUIA',
+          value:
+            '• Respeitar a hierarquia e as funções de cada membro.\n' +
+            '• As decisões e orientações de quem manda devem ser acatadas.',
+          inline: false
+        },
+        {
+          name: '02 · ORGANIZAÇÃO DAS CLAIMS',
+          value:
+            '• Consultar regularmente a sala <#' + conflictClaimRoom.id + '>.\n' +
+            '• Respeitar a distribuição de membros pelas diferentes claims.\n' +
+            '• Cada membro deve permanecer na claim que lhe foi atribuída, salvo indicação ou autorização de quem coordena.',
+          inline: false
+        },
+        {
+          name: '03 · RESPEITO ENTRE MEMBROS',
+          value:
+            '• Manter sempre uma postura respeitosa para com todos os membros.\n' +
+            '• Não serão toleradas atitudes provocatórias, insultos ou conflitos desnecessários.',
+          inline: false
+        }
+      )
+      .addFields({
+        name: 'TDCC · ESPÍRITO DE EQUIPA',
+        value: '**O respeito, a organização e o espírito de equipa são fundamentais para o bom funcionamento da TDCC.**',
+        inline: false
+      })
+      .setFooter({ text: 'TDCC · Regras da Comunidade' });
+
+    const oldRulesMessageId = getBotSetting('tdcc_faq_rules_message_id');
+    const rulesMessage = await rulesRoom.send({
+      embeds: [rulesEmbed],
+      allowedMentions: { parse: [] }
+    });
+    setBotSetting(rulesEmbedSetting, rulesMessage.id);
+    setBotSetting('tdcc_faq_rules_message_id', rulesMessage.id);
+    await rulesMessage.pin('Regras da Comunidade TDCC').catch(error =>
+      console.warn('Could not pin TDCC rules embed: ' + error.message)
+    );
+
+    if (oldRulesMessageId && oldRulesMessageId !== rulesMessage.id) {
+      const oldRulesMessage = await rulesRoom.messages.fetch(oldRulesMessageId).catch(() => null);
+      if (oldRulesMessage && oldRulesMessage.author.id === client.user.id) {
+        await oldRulesMessage.delete().catch(error =>
+          console.warn('Could not remove previous plain-text TDCC rules: ' + error.message)
+        );
+      }
+    }
+    console.log('Published TDCC community rules as a single visual embed: ' + rulesMessage.url);
+  }
+
 }
 
 async function ensureTdccFaq(guild) {
@@ -1822,74 +1892,7 @@ async function ensureTdccFaq(guild) {
   }
 
 
-  // Publish the community rules as a single visual Discord embed.
-  const rulesRoom = guild.channels.cache.find(ch =>
-    ch.type === ChannelType.GuildText && clean(ch.name) === 'regras'
-  );
-  const conflictClaimRoom = guild.channels.cache.find(ch =>
-    ch.type === ChannelType.GuildText && clean(ch.name) === 'conflictclaim'
-  );
-  const rulesEmbedSetting = 'tdcc_faq_rules_embed_message_id';
-  if (rulesRoom && conflictClaimRoom && !getBotSetting(rulesEmbedSetting)) {
-    const rulesEmbed = new EmbedBuilder()
-      .setColor(0x16A6B8)
-      .setTitle('📜 REGRAS DA COMUNIDADE TDCC')
-      .setDescription(
-        '**Para garantir uma comunidade organizada, respeitosa e funcional, todos os membros devem cumprir estas regras.**\n' +
-        'A participação na TDCC implica respeito pela hierarquia, organização e espírito de equipa.'
-      )
-      .addFields(
-        {
-          name: '01 · RESPEITO PELA HIERARQUIA',
-          value:
-            '• Respeitar a hierarquia e as funções de cada membro.\n' +
-            '• As decisões e orientações de quem manda devem ser acatadas.',
-          inline: false
-        },
-        {
-          name: '02 · ORGANIZAÇÃO DAS CLAIMS',
-          value:
-            '• Consultar regularmente a sala <#' + conflictClaimRoom.id + '>.\n' +
-            '• Respeitar a distribuição de membros pelas diferentes claims.\n' +
-            '• Cada membro deve permanecer na claim que lhe foi atribuída, salvo indicação ou autorização de quem coordena.',
-          inline: false
-        },
-        {
-          name: '03 · RESPEITO ENTRE MEMBROS',
-          value:
-            '• Manter sempre uma postura respeitosa para com todos os membros.\n' +
-            '• Não serão toleradas atitudes provocatórias, insultos ou conflitos desnecessários.',
-          inline: false
-        }
-      )
-      .addFields({
-        name: 'TDCC · ESPÍRITO DE EQUIPA',
-        value: '**O respeito, a organização e o espírito de equipa são fundamentais para o bom funcionamento da TDCC.**',
-        inline: false
-      })
-      .setFooter({ text: 'TDCC · Regras da Comunidade' });
 
-    const oldRulesMessageId = getBotSetting('tdcc_faq_rules_message_id');
-    const rulesMessage = await rulesRoom.send({
-      embeds: [rulesEmbed],
-      allowedMentions: { parse: [] }
-    });
-    setBotSetting(rulesEmbedSetting, rulesMessage.id);
-    setBotSetting('tdcc_faq_rules_message_id', rulesMessage.id);
-    await rulesMessage.pin('Regras da Comunidade TDCC').catch(error =>
-      console.warn('Could not pin TDCC rules embed: ' + error.message)
-    );
-
-    if (oldRulesMessageId && oldRulesMessageId !== rulesMessage.id) {
-      const oldRulesMessage = await rulesRoom.messages.fetch(oldRulesMessageId).catch(() => null);
-      if (oldRulesMessage && oldRulesMessage.author.id === client.user.id) {
-        await oldRulesMessage.delete().catch(error =>
-          console.warn('Could not remove previous plain-text TDCC rules: ' + error.message)
-        );
-      }
-    }
-    console.log('Published TDCC community rules as a single visual embed: ' + rulesMessage.url);
-  }
 
   // Remove the obsolete overview post created by the previous incorrect FAQ layout,
   // but leave its text channel untouched to avoid deleting or repurposing user channels.
