@@ -1252,6 +1252,90 @@ async function ensureServerInfoChannels(guild, accessRoles, botRoles) {
   }
   console.log('Server info channels ready: current=' + current.name + ', next=' + next.name + '.');
 }
+async function ensureTdccFaq(guild) {
+  const clean = value => normalizeChannelName(value).replace(/[^a-z0-9]/g, '');
+  await guild.roles.fetch();
+  await guild.channels.fetch();
+
+  // Reuse an existing FAQ channel; create one only when none exists.
+  let channel = guild.channels.cache.find(ch =>
+    ch.type === ChannelType.GuildText && ['faq', 'faqs', 'perguntasfrequentes'].includes(clean(ch.name))
+  );
+  if (!channel) {
+    channel = await guild.channels.create({
+      name: '📚・faqs',
+      type: ChannelType.GuildText,
+      reason: 'Criar centro de FAQs e guia de utilização do Discord para a comunidade TDCC'
+    });
+  }
+
+  const me = await guild.members.fetchMe();
+  const everyone = guild.roles.everyone;
+  const memberRoles = [];
+  const seen = new Set();
+  for (const alias of tdccRoomMembershipAliases) {
+    const role = guild.roles.cache.find(role => role.name === alias);
+    if (role && !seen.has(role.id)) { memberRoles.push(role); seen.add(role.id); }
+  }
+  const staffAliases = [...leaderNames, ...officerNames, 'Administrator', 'Admin'];
+  for (const alias of staffAliases) {
+    const role = guild.roles.cache.find(role => role.name === alias);
+    if (role && !seen.has(role.id)) { memberRoles.push(role); seen.add(role.id); }
+  }
+  await channel.permissionOverwrites.edit(everyone, {
+    ViewChannel: false, SendMessages: false
+  }, 'FAQs reservadas a membros TDCC');
+  for (const role of memberRoles) {
+    await channel.permissionOverwrites.edit(role, {
+      ViewChannel: true, ReadMessageHistory: true, SendMessages: false,
+      AddReactions: true
+    }, 'Permitir consulta das FAQs aos membros TDCC');
+  }
+  for (const role of me.roles.cache.values()) {
+    if (role.id === everyone.id) continue;
+    await channel.permissionOverwrites.edit(role, {
+      ViewChannel: true, ReadMessageHistory: true, SendMessages: true,
+      EmbedLinks: true, ManageMessages: true
+    }, 'Permitir ao TDCC Bot publicar e atualizar as FAQs');
+  }
+
+  const settingKey = 'tdcc_faq_message_id';
+  let message = null;
+  const existingId = getBotSetting(settingKey);
+  if (existingId) message = await channel.messages.fetch(existingId).catch(() => null);
+
+  const embeds = [
+    new EmbedBuilder().setColor(0x16A6B8).setTitle('📚 TDCC · FAQs & KNOW-HOW')
+      .setDescription('Centro de ajuda da comunidade. Consulta os guias antes de abrir uma dúvida; esta informação será atualizada à medida que forem adicionados conteúdos oficiais.')
+      .addFields(
+        { name: '🧩 Itens da coleção', value: 'Informação e identificação dos itens da coleção TDCC. Os detalhes específicos de cada item serão adicionados aqui quando estiverem definidos.', inline: false },
+        { name: '🔓 Decoders', value: 'Guias de utilização, explicação dos decoders e resolução de dúvidas frequentes. Os procedimentos específicos serão acrescentados com a documentação oficial.', inline: false },
+        { name: '📜 Regras', value: 'Consulta as regras e orientações oficiais da comunidade TDCC. Em caso de conflito, prevalecem sempre as regras publicadas pela administração.', inline: false },
+        { name: '💬 Know-how to Discord', value: 'Guia visual de utilização do Discord — desde a navegação nos canais até às mensagens, notificações e chamadas de voz. Vê os guias seguintes.', inline: false }
+      )
+      .setFooter({ text: 'TDCC · Centro de informação da comunidade' }),
+    new EmbedBuilder().setColor(0xD6A83B).setTitle('01 · Começar no Discord')
+      .setDescription('**A tua conta e o teu servidor**\n• Usa um nome e avatar que permitam aos membros reconhecer-te.\n• Lê as mensagens fixadas e os anúncios antes de participares.\n• Os canais podem ter permissões diferentes: se não conseguires escrever, consulta as instruções ou contacta um admin.\n• Não partilhes passwords, códigos de autenticação ou dados pessoais.'),
+    new EmbedBuilder().setColor(0xD6A83B).setTitle('02 · Navegação: canais, mensagens e threads')
+      .setDescription('**Canais de texto** — seleciona um canal na lista à esquerda para consultar o respetivo tema. Mantém cada assunto no canal adequado.\n\n**Threads** — usa *Criar thread* numa mensagem para desenvolver um assunto sem encher o canal principal. Segue a thread para receber atualizações.\n\n**Mensagens fixadas** — abre os pins do canal para encontrar regras, links e instruções importantes.\n\n**Pesquisa** — usa a pesquisa do Discord para encontrar mensagens, nomes de canais ou palavras-chave.'),
+    new EmbedBuilder().setColor(0xD6A83B).setTitle('03 · Comunicação e boas práticas')
+      .setDescription('• Responde à mensagem certa com **Responder**, em vez de criar contexto solto.\n• Usa @menções apenas quando precisas mesmo da atenção de alguém.\n• Reage com emojis para confirmar ou dar feedback rápido.\n• Evita spam, mensagens repetidas e caps lock.\n• Nunca publiques informação privada de outros membros.\n• Mantém críticas focadas no assunto e com respeito.'),
+    new EmbedBuilder().setColor(0xD6A83B).setTitle('04 · Voz, partilha de ecrã e notificações')
+      .setDescription('**Entrar numa sala de voz** — clica no canal de voz para entrar; usa os controlos do microfone e auscultadores para silenciar-te ou deixar de ouvir.\n\n**Partilhar ecrã** — já dentro da chamada, seleciona *Partilhar ecrã* e escolhe a janela ou aplicação. Confirma que não estás a mostrar informação privada.\n\n**Notificações** — clica com o botão direito no servidor ou canal para ajustar notificações, silenciar ou alterar preferências.\n\n**Dispositivos** — em Definições de utilizador → Voz e vídeo, escolhe o microfone, saída de áudio e testa-os.'),
+    new EmbedBuilder().setColor(0xD6A83B).setTitle('05 · Atalhos e resolução rápida de problemas')
+      .setDescription('• **Ctrl + K** — mudar rapidamente de canal ou conversa.\n• **Ctrl + /** — consultar atalhos de teclado.\n• Se não ouvires alguém, confirma o volume do utilizador e o dispositivo de saída.\n• Se o microfone não funcionar, confirma permissões do sistema e o dispositivo de entrada.\n• Se não vires um canal, verifica se tens o cargo/acesso necessário.\n• Mantém o Discord atualizado e reinicia a aplicação se algo deixar de responder.')
+  ];
+
+  if (message) {
+    await message.edit({ content: '', embeds, allowedMentions: { parse: [] } });
+  } else {
+    message = await channel.send({ embeds, allowedMentions: { parse: [] } });
+    setBotSetting(settingKey, message.id);
+  }
+  if (!message.pinned) await message.pin('Manter o guia de FAQs TDCC acessível').catch(() => {});
+  console.log('TDCC FAQs ready in #' + channel.name + '.');
+}
+
 async function refreshServerInfoPanels(guild) {
   const clean = value => normalizeChannelName(value).replace(/[^a-z0-9]/g, '');
   const current = guild.channels.cache.find(ch => ch.type === ChannelType.GuildText && ['serveratual', 'servidoratual', 'currentserver'].includes(clean(ch.name)));
@@ -2589,6 +2673,7 @@ client.once(Events.ClientReady, async c => {
     }
     await syncRaidResponseMembers(guild, guildMembers);
     await ensureTdccRooms(guild);
+    await ensureTdccFaq(guild);
     await ensureClanApplicationInfrastructure(guild);
     await ensureRaidPanel(guild);
     await refreshAllPanels();
