@@ -2382,7 +2382,7 @@ async function handleCommand(i) {
 // RobVault server announcements are read from the #servers catalogue. Original posts are never edited.
 async function processRobVaultAnnouncement(message) {
   try {
-    if (!message.guild || !message.author?.bot || message.author.id === client.user?.id) return;
+    if (!message.guild || !message.author || message.author.id === client.user?.id) return;
     const channelKey = normalizeChannelName(message.channel?.name || '').replace(/[^a-z0-9]/g, '');
     if (!['servers', 'server'].includes(channelKey)) return;
     const embeds = message.embeds || [];
