@@ -1644,14 +1644,14 @@ async function publishTdccMetaForgeGuides(guild) {
       }
 
       // Remove previous visual-sheet posts only after all v4 replacements exist.
-      const previousVisualIds = [
-        getBotSetting('tdcc_visual_collections_purple_message_id'),
-        getBotSetting('tdcc_visual_collections_legendary_message_id'),
-        getBotSetting('tdcc_visual_collections_green_message_id'),
-        getBotSetting('tdcc_visual_decoders_message_id')
-      ].filter(Boolean);
-      for (const messageId of previousVisualIds) {
-        const previousMessage = await (collectionRoom || decoderRoom)?.messages.fetch(messageId).catch(() => null);
+      const previousVisualMessages = [
+        [collectionRoom, getBotSetting('tdcc_visual_collections_purple_message_id')],
+        [collectionRoom, getBotSetting('tdcc_visual_collections_legendary_message_id')],
+        [collectionRoom, getBotSetting('tdcc_visual_collections_green_message_id')],
+        [decoderRoom, getBotSetting('tdcc_visual_decoders_message_id')]
+      ].filter(([room, messageId]) => room && messageId);
+      for (const [room, messageId] of previousVisualMessages) {
+        const previousMessage = await room.messages.fetch(messageId).catch(() => null);
         if (previousMessage && previousMessage.author.id === client.user.id) {
           await previousMessage.delete().catch(error =>
             console.warn('Could not remove previous visual sheet ' + messageId + ': ' + error.message)
