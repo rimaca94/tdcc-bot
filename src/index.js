@@ -2374,7 +2374,7 @@ async function processRobVaultAnnouncement(message) {
   } catch (error) {
     console.error('RobVault announcement handler failed:', error);
   }
-}}
+}
 client.on(Events.MessageCreate, processRobVaultAnnouncement);
 
 client.on(Events.InteractionCreate, async i => {
