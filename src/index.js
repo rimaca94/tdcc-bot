@@ -2331,7 +2331,7 @@ async function handleCommand(i) {
 }
 
 // RobVault server announcements are read from the #servers catalogue. Original posts are never edited.
-client.on(Events.MessageCreate, async message => {
+async function processRobVaultAnnouncement(message) {
   try {
     if (!message.guild || !message.author?.bot || message.author.id === client.user?.id) return;
     const channelKey = normalizeChannelName(message.channel?.name || '').replace(/[^a-z0-9]/g, '');
@@ -2374,7 +2374,8 @@ client.on(Events.MessageCreate, async message => {
   } catch (error) {
     console.error('RobVault announcement handler failed:', error);
   }
-});
+}}
+client.on(Events.MessageCreate, processRobVaultAnnouncement);
 
 client.on(Events.InteractionCreate, async i => {
   try {
@@ -2793,6 +2794,21 @@ client.once(Events.ClientReady, async c => {
     await syncRaidResponseMembers(guild, guildMembers);
     await ensureTdccRooms(guild);
     await ensureTdccFaq(guild);
+    // Catch up on the latest RobVault post(s), including posts made before this deploy.
+    const robVaultChannel = guild.channels.cache.find(ch =>
+      ch.type === ChannelType.GuildText &&
+      ['servers', 'server'].includes(normalizeChannelName(ch.name).replace(/[^a-z0-9]/g, ''))
+    );
+    if (robVaultChannel) {
+      const recentRobVaultMessages = await robVaultChannel.messages.fetch({ limit: 50 }).catch(() => null);
+      if (recentRobVaultMessages) {
+        for (const oldMessage of [...recentRobVaultMessages.values()].reverse()) {
+          await processRobVaultAnnouncement(oldMessage);
+        }
+      }
+    } else {
+      console.warn('RobVault catch-up skipped: #servers channel not found.');
+    }
     await ensureClanApplicationInfrastructure(guild);
     await ensureRaidPanel(guild);
     await refreshAllPanels();
