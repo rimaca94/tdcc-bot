@@ -1318,7 +1318,7 @@ async function publishTdccMetaForgeGuides(guild) {
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 
-  const visualVersion = '3';
+  const visualVersion = '4';
   const visualAssetCache = new Map();
   const xmlEscape = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
@@ -1611,7 +1611,7 @@ async function publishTdccMetaForgeGuides(guild) {
 
       if (collectionRoom) {
         for (const key of ['purple','legendary','green']) {
-          const settingKey = 'tdcc_visual_collections_' + key + '_message_id';
+          const settingKey = 'tdcc_visual_collections_' + key + '_message_id_v' + visualVersion;
           if (getBotSetting(settingKey)) continue;
           const item = collectionImages.get(key);
           const filename = 'TDCC-Collections-' + key + '.png';
@@ -1630,7 +1630,7 @@ async function publishTdccMetaForgeGuides(guild) {
         console.warn('TDCC visual Collections skipped: #itens-da-colecao not found.');
       }
 
-      if (decoderRoom && !getBotSetting('tdcc_visual_decoders_message_id')) {
+      if (decoderRoom && !getBotSetting('tdcc_visual_decoders_message_id_v' + visualVersion)) {
         const message = await decoderRoom.send({
           content: '**🔓 TDCC — DECODER CHEAT SHEET**\n' +
             'Uma imagem para abrir e consultar as quantidades por edifício e nível de proteção.\n' +
@@ -1638,12 +1638,27 @@ async function publishTdccMetaForgeGuides(guild) {
           files: [{ attachment: decoderImage, name: 'TDCC-Decoder-Cheat-Sheet.png' }],
           allowedMentions: { parse: [] }
         });
-        setBotSetting('tdcc_visual_decoders_message_id', message.id);
+        setBotSetting('tdcc_visual_decoders_message_id_v' + visualVersion, message.id);
         await message.pin('Guia visual TDCC Decoders').catch(() => {});
         console.log('Published TDCC decoder cheat sheet: ' + message.url);
       }
 
-      // Remove old long-form posts only after all replacement image posts exist.
+      // Remove previous visual-sheet posts only after all v4 replacements exist.
+      const previousVisualIds = [
+        getBotSetting('tdcc_visual_collections_purple_message_id'),
+        getBotSetting('tdcc_visual_collections_legendary_message_id'),
+        getBotSetting('tdcc_visual_collections_green_message_id'),
+        getBotSetting('tdcc_visual_decoders_message_id')
+      ].filter(Boolean);
+      for (const messageId of previousVisualIds) {
+        const previousMessage = await (collectionRoom || decoderRoom)?.messages.fetch(messageId).catch(() => null);
+        if (previousMessage && previousMessage.author.id === client.user.id) {
+          await previousMessage.delete().catch(error =>
+            console.warn('Could not remove previous visual sheet ' + messageId + ': ' + error.message)
+          );
+        }
+      }
+      
       const botUserId = client.user.id;
       const oldCollectionIds = [
         getBotSetting('tdcc_collections_index_message_id'),
