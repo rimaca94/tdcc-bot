@@ -1602,8 +1602,28 @@ async function ensureClanApplicationInfrastructure(guild) {
     application = await guild.channels.create({ name: '📝・candidatura', type: ChannelType.GuildText, reason: 'Canal exclusivo para candidaturas de novos membros TDCC' });
     console.log('Created private clan application channel.');
   }
-  if (arrivals.parentId) await arrivals.setParent(null, { lockPermissions: false, reason: 'Keep arrivals as a dedicated private staff channel' });
-  if (application.parentId) await application.setParent(null, { lockPermissions: false, reason: 'Keep clan application channel outside member categories' });
+  let airportCategory = guild.channels.cache.find(ch =>
+    ch.type === ChannelType.GuildCategory && normalizeChannelName(ch.name) === 'aeroporto'
+  );
+  if (!airportCategory) {
+    airportCategory = await guild.channels.create({
+      name: 'Aeroporto',
+      type: ChannelType.GuildCategory,
+      reason: 'Organizar as salas de chegada e candidatura na categoria Aeroporto'
+    });
+  }
+  if (arrivals.parentId !== airportCategory.id) {
+    await arrivals.setParent(airportCategory.id, {
+      lockPermissions: false,
+      reason: 'Mover chegadas para a categoria Aeroporto sem alterar permissões'
+    });
+  }
+  if (application.parentId !== airportCategory.id) {
+    await application.setParent(airportCategory.id, {
+      lockPermissions: false,
+      reason: 'Mover candidatura para a categoria Aeroporto sem alterar permissões'
+    });
+  }
   db.prepare("INSERT INTO bot_settings(key,value) VALUES('clan_arrivals_channel_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").run(arrivals.id);
   db.prepare("INSERT INTO bot_settings(key,value) VALUES('clan_application_channel_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").run(application.id);
   const staffRoles = guild.roles.cache.filter(role => leaderNames.includes(role.name) || role.name.includes('👑') || role.permissions.has(PermissionFlagsBits.Administrator));
