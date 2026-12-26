@@ -2340,10 +2340,10 @@ client.on(Events.MessageCreate, async message => {
     const sourceEmbed = embeds.find(e => /new server online/i.test([e.title, e.description, e.author?.name].filter(Boolean).join(' ')));
     if (!sourceEmbed) return;
     const textContent = [sourceEmbed.title, sourceEmbed.description, ...sourceEmbed.fields.map(f => f.name + ' ' + f.value)].filter(Boolean).join('\n');
-    const serverMatch = textContent.match(/Server:\\s*`?([^\\n`]+)`?/i);
-    const titleMatch = textContent.match(/New server online:\\s*([^\\n]+)/i);
-    const untilMatch = textContent.match(/Online until:\\s*([^\\n]+)/i);
-    const openedMatch = textContent.match(/Opened:\\s*([^\\n]+)/i);
+    const serverMatch = textContent.match(/Server:\s*`?([^\n`]+)`?/i);
+    const titleMatch = textContent.match(/New server online:\s*([^\n]+)/i);
+    const untilMatch = textContent.match(/Online until:\s*([^\n]+)/i);
+    const openedMatch = textContent.match(/Opened:\s*([^\n]+)/i);
     if (!serverMatch || !titleMatch) return;
     const serverName = serverMatch[1].trim();
     const [region, ...typeParts] = titleMatch[1].split(/[·•]/).map(x => x.trim());
@@ -2383,7 +2383,7 @@ client.on(Events.InteractionCreate, async i => {
     if (i.isButton() && i.customId.startsWith('tdcc_robvault_select_')) {
       if (!i.guild) return i.reply({ ephemeral: true, content: 'Esta ação só está disponível no servidor TDCC.' });
       const member = await i.guild.members.fetch({ user: i.user.id, force: true });
-      if (!(await hasAnyRole({ member }, staffNames)) && !isCrownAdmin(member)) {
+      if (!(await hasAnyRole({ guild: i.guild, user: i.user }, staffNames)) && !isCrownAdmin(member)) {
         return i.reply({ ephemeral: true, content: 'Só a coroa, administradores, Líderes ou Officers podem selecionar o próximo servidor.' });
       }
       await i.deferReply({ ephemeral: true });
