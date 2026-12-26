@@ -2432,16 +2432,70 @@ client.on(Events.InteractionCreate, async i => {
       let details = null;
       try { details = JSON.parse(getBotSetting('robvault_server_' + sourceId) || 'null'); } catch {}
       if (!details) return i.editReply('Não encontrei os dados desta publicação do RobVault. Pede a um admin para verificar.');
-      const previous = getBotSetting('next_game_server');
+      const previous = {
+        server: getBotSetting('next_game_server'),
+        details: getBotSetting('next_game_server_details'),
+        updatedBy: getBotSetting('next_game_server_updated_by'),
+        updatedAt: getBotSetting('next_game_server_updated_at')
+      };
       const now = new Date().toISOString();
+      setBotSetting('robvault_last_selection_undo', JSON.stringify(previous));
+      setBotSetting('robvault_last_selection_undo_by', i.user.id);
+      setBotSetting('robvault_last_selection_undo_message', i.message.id);
       setBotSetting('next_game_server', details.server);
       setBotSetting('next_game_server_details', JSON.stringify(details));
       setBotSetting('next_game_server_updated_by', i.user.id);
       setBotSetting('next_game_server_updated_at', now);
+      const selectionRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('tdcc_robvault_select_' + sourceId)
+          .setLabel('Selecionar este wipe').setEmoji('⏭️').setStyle(ButtonStyle.Primary).setDisabled(true),
+        new ButtonBuilder().setCustomId('tdcc_robvault_revert')
+          .setLabel('Reverter última seleção').setEmoji('↩️').setStyle(ButtonStyle.Secondary)
+      );
+      await i.message.edit({ components: [selectionRow] }).catch(error =>
+        console.error('Could not add RobVault revert button:', error)
+      );
       await refreshServerInfoPanels(i.guild);
       return i.editReply('⏭️ Próximo servidor atualizado para **' + details.server + '** (' + details.region + ' · ' + details.type + ').' +
-        (previous && previous !== details.server ? '\\nServidor anterior substituído: **' + previous + '**.' : '') +
+        (previous.server && previous.server !== details.server ? '\\nServidor anterior guardado: **' + previous.server + '**.' : '\\nPodes reverter esta seleção se foi um engano.') +
         '\\nO servidor atual não foi alterado.');
+    }
+
+    if (i.isButton() && i.customId === 'tdcc_robvault_revert') {
+      if (!i.guild) return i.reply({ ephemeral: true, content: 'Esta ação só está disponível no servidor TDCC.' });
+      const member = await i.guild.members.fetch({ user: i.user.id, force: true });
+      if (!(await hasAnyRole({ guild: i.guild, user: i.user }, staffNames)) && !isCrownAdmin(member)) {
+        return i.reply({ ephemeral: true, content: 'Só a coroa, administradores, Líderes ou Officers podem reverter a seleção.' });
+      }
+      const expectedMessageId = getBotSetting('robvault_last_selection_undo_message');
+      if (!expectedMessageId || expectedMessageId !== i.message.id) {
+        return i.reply({ ephemeral: true, content: 'Este botão já não corresponde à última seleção. Usa o botão de reversão da publicação mais recente.' });
+      }
+      let previous = null;
+      try { previous = JSON.parse(getBotSetting('robvault_last_selection_undo') || 'null'); } catch {}
+      if (!previous) return i.reply({ ephemeral: true, content: 'Não existe uma seleção anterior disponível para reverter.' });
+      if (previous.server) setBotSetting('next_game_server', previous.server);
+      else db.prepare("DELETE FROM bot_settings WHERE key='next_game_server'").run();
+      if (previous.details) setBotSetting('next_game_server_details', previous.details);
+      else db.prepare("DELETE FROM bot_settings WHERE key='next_game_server_details'").run();
+      if (previous.updatedBy) setBotSetting('next_game_server_updated_by', previous.updatedBy);
+      else db.prepare("DELETE FROM bot_settings WHERE key='next_game_server_updated_by'").run();
+      if (previous.updatedAt) setBotSetting('next_game_server_updated_at', previous.updatedAt);
+      else db.prepare("DELETE FROM bot_settings WHERE key='next_game_server_updated_at'").run();
+      db.prepare("DELETE FROM bot_settings WHERE key IN ('robvault_last_selection_undo','robvault_last_selection_undo_by','robvault_last_selection_undo_message')").run();
+      await refreshServerInfoPanels(i.guild);
+      const sourceId = i.message.components?.[0]?.components?.find(component =>
+        component.customId?.startsWith('tdcc_robvault_select_')
+      )?.customId?.slice('tdcc_robvault_select_'.length);
+      const disabledRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('tdcc_robvault_select_' + (sourceId || 'reverted'))
+          .setLabel('Seleção revertida').setEmoji('↩️').setStyle(ButtonStyle.Secondary).setDisabled(true)
+      );
+      await i.message.edit({ components: [disabledRow] }).catch(() => {});
+      return i.reply({ ephemeral: true, content: previous.server
+        ? '↩️ Seleção revertida. O próximo servidor voltou a ser **' + previous.server + '**. O servidor atual não foi alterado.'
+        : '↩️ Seleção revertida. Não havia próximo servidor antes desta escolha, por isso o painel foi limpo. O servidor atual não foi alterado.'
+      });
     }
 
     if (i.isButton() && i.customId === 'tdcc_apply_open') {
