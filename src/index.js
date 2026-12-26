@@ -1697,8 +1697,8 @@ async function publishTdccMetaForgeGuides(guild) {
   }
 
 
-  // Remove obsolete TDCC bot-created guide messages left by earlier visual versions.
-  // Keep the current v4 collection sheets; never touch member or RobVault messages.
+  // Keep only the three current visual collection sheets; clear all older bot posts.
+  // The Collections and Decoders FAQ channels are dedicated guide channels.
   try {
     const currentCollectionIds = new Set([
       getBotSetting('tdcc_visual_collections_purple_message_id_v4'),
@@ -1708,49 +1708,31 @@ async function publishTdccMetaForgeGuides(guild) {
 
     if (collectionRoom) {
       const history = await collectionRoom.messages.fetch({ limit: 100 });
-      const stale = history.filter(message =>
-        message.author.id === client.user.id &&
-        !currentCollectionIds.has(message.id) &&
-        (
-          /COLEÇÕES (ROXAS|LENDÁRIAS|VERDES)|Imagens dos itens lado a lado|COLEÇÃO · \d{2}\/34|Receita \d{2}\/34/i.test(message.content || '') ||
-          message.attachments.some(file => /^TDCC-Collections-/i.test(file.name || ''))
-        )
+      const obsolete = history.filter(message =>
+        message.author.id === client.user.id && !currentCollectionIds.has(message.id)
       );
-      if (stale.size) {
-        const deleted = await collectionRoom.bulkDelete(stale, true).catch(async error => {
-          console.warn('Bulk cleanup of obsolete Collections posts failed: ' + error.message);
-          let count = 0;
-          for (const message of stale.values()) {
-            await message.delete().then(() => { count += 1; }).catch(() => {});
-          }
-          return { size: count };
-        });
-        console.log('Removed ' + deleted.size + ' obsolete TDCC Collections posts; kept current v4 sheets.');
+      let deletedCount = 0;
+      for (const message of obsolete.values()) {
+        await message.delete().then(() => { deletedCount += 1; })
+          .catch(error => console.warn('Could not remove obsolete Collections post ' + message.id + ': ' + error.message));
       }
+      console.log('Collections cleanup complete: removed ' + deletedCount +
+        ' previous bot messages; preserved ' + currentCollectionIds.size + ' current sheets.');
     }
 
     if (decoderRoom) {
       const history = await decoderRoom.messages.fetch({ limit: 100 });
-      const stale = history.filter(message =>
-        message.author.id === client.user.id &&
-        (
-          /DECODER CHEAT SHEET|TDCC — RAID DECODERS|RAID DECODERS/i.test(message.content || '') ||
-          message.attachments.some(file => /^TDCC-Decoder-Cheat-Sheet/i.test(file.name || ''))
-        )
-      );
-      if (stale.size) {
-        let deletedCount = 0;
-        for (const message of stale.values()) {
-          await message.delete().then(() => { deletedCount += 1; })
-            .catch(error => console.warn('Could not remove obsolete Decoder post ' + message.id + ': ' + error.message));
-        }
-        console.log('Removed ' + deletedCount + ' obsolete TDCC Decoder posts.');
+      const obsolete = history.filter(message => message.author.id === client.user.id);
+      let deletedCount = 0;
+      for (const message of obsolete.values()) {
+        await message.delete().then(() => { deletedCount += 1; })
+          .catch(error => console.warn('Could not remove obsolete Decoder post ' + message.id + ': ' + error.message));
       }
+      console.log('Decoder cleanup complete: removed ' + deletedCount + ' previous bot messages; awaiting the supplied original image URL.');
     }
   } catch (cleanupError) {
     console.error('TDCC old-guide cleanup failed: ' + cleanupError.message);
   }
-
 }
 
 async function ensureTdccFaq(guild) {
