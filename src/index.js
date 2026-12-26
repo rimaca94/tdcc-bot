@@ -2939,6 +2939,27 @@ client.once(Events.ClientReady, async c => {
     } else {
       console.warn('RobVault catch-up skipped: #servers channel not found.');
     }
+    // Poll RobVault as a fallback to the Discord MessageCreate gateway event.
+    // This guarantees newly posted servers are handled even if Discord drops an event.
+    if (robVaultChannel) {
+      let robVaultPollRunning = false;
+      const robVaultPollTimer = setInterval(async () => {
+        if (robVaultPollRunning) return;
+        robVaultPollRunning = true;
+        try {
+          const recentMessages = await robVaultChannel.messages.fetch({ limit: 50 });
+          for (const candidate of [...recentMessages.values()].reverse()) {
+            await processRobVaultAnnouncement(candidate);
+          }
+        } catch (pollError) {
+          console.error('RobVault polling failed: ' + pollError.message);
+        } finally {
+          robVaultPollRunning = false;
+        }
+      }, 15_000);
+      robVaultPollTimer.unref?.();
+      console.log('RobVault live polling enabled (15-second fallback).');
+    }
     await ensureClanApplicationInfrastructure(guild);
     await ensureRaidPanel(guild);
     await refreshAllPanels();
