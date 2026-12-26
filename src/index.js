@@ -112,6 +112,8 @@ db.exec([
   "CREATE TABLE IF NOT EXISTS raid_responses (raid_id INTEGER NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, response TEXT NOT NULL CHECK(response IN ('helping','unavailable')), updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(raid_id,user_id), FOREIGN KEY(raid_id) REFERENCES raids(id) ON DELETE CASCADE)",
   'CREATE TABLE IF NOT EXISTS raid_preferences (user_id TEXT PRIMARY KEY, opted_out INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)',
   "CREATE TABLE IF NOT EXISTS clan_applications (user_id TEXT PRIMARY KEY, discord_username TEXT NOT NULL, game_username TEXT, experience TEXT, motivation TEXT, availability TEXT, country TEXT, language TEXT, status TEXT NOT NULL DEFAULT 'awaiting_form', joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, submitted_at TEXT, reviewed_at TEXT, reviewed_by TEXT, arrival_message_id TEXT, application_message_id TEXT)",
+  "CREATE TABLE IF NOT EXISTS member_entry_history (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, discord_username TEXT NOT NULL, joined_at TEXT NOT NULL, arrival_message_id TEXT, guild_id TEXT NOT NULL)",
+  'CREATE INDEX IF NOT EXISTS idx_member_entry_history_user ON member_entry_history(user_id, joined_at)',
   "CREATE TABLE IF NOT EXISTS country_role_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, country_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, reviewed_at TEXT, reviewed_by TEXT, role_id TEXT, message_id TEXT)",
   'INSERT OR IGNORE INTO profiles(user_id,username,country) SELECT v.user_id,v.username,v.country FROM votes v WHERE v.rowid IN (SELECT MAX(rowid) FROM votes GROUP BY user_id)',
   'INSERT OR IGNORE INTO game_details(wipe_id,user_id,username,server,settlement,coord_x,coord_y,updated_at) SELECT wipe_id,user_id,username,server,settlement,coord_x,coord_y,COALESCE(updated_at,joined_at) FROM votes WHERE server IS NOT NULL OR settlement IS NOT NULL OR coord_x IS NOT NULL OR coord_y IS NOT NULL',
@@ -2269,6 +2271,8 @@ async function logNewGuildMember(member) {
       .setFooter({ text: 'TDCC · Arrivals' });
     message = await arrivals.send({ embeds: [embed] });
   }
+  db.prepare('INSERT INTO member_entry_history(user_id,discord_username,joined_at,arrival_message_id,guild_id) VALUES(?,?,?,?,?)')
+    .run(member.id, member.user.tag, now, message?.id || null, member.guild.id);
   db.prepare(`INSERT INTO clan_applications(user_id,discord_username,status,joined_at,arrival_message_id)
     VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET discord_username=excluded.discord_username,
     status=CASE WHEN clan_applications.status='revoked' THEN 'revoked' ELSE 'awaiting_form' END,
