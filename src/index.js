@@ -1420,20 +1420,21 @@ async function publishTdccMetaForgeGuides(guild) {
     const margin = 44;
     const gapX = 28;
     const gapY = 22;
-    const headerHeight = 230;
-    const cardHeight = 405;
+    const headerHeight = 220;
+    const cardHeight = 440;
     const cardWidth = (width - margin * 2 - gapX) / 2;
     const rowCount = Math.ceil(recipes.length / 2);
-    const height = headerHeight + rowCount * cardHeight + (rowCount - 1) * gapY + 62;
+    const height = headerHeight + rowCount * cardHeight + (rowCount - 1) * gapY + 64;
     const svg = [];
+    const overlays = [];
     svg.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '">');
     svg.push('<defs><linearGradient id="top" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#181c25"/><stop offset="1" stop-color="#101319"/></linearGradient></defs>');
     svg.push('<rect width="100%" height="100%" fill="#0b0d12"/>');
-    svg.push('<rect x="28" y="24" width="' + (width - 56) + '" height="178" rx="26" fill="url(#top)" stroke="' + category.accent + '" stroke-width="3"/>');
-    svg.push('<text x="66" y="88" font-family="Arial, Helvetica, sans-serif" font-size="54" font-weight="800" fill="#f4f6fb">TDCC · ' + xmlEscape(category.title) + '</text>');
-    svg.push('<text x="68" y="143" font-family="Arial, Helvetica, sans-serif" font-size="27" font-weight="600" fill="' + category.accent + '">' +
+    svg.push('<rect x="28" y="24" width="' + (width - 56) + '" height="170" rx="26" fill="url(#top)" stroke="' + category.accent + '" stroke-width="3"/>');
+    svg.push('<text x="66" y="86" font-family="Arial, Helvetica, sans-serif" font-size="54" font-weight="800" fill="#f4f6fb">TDCC · ' + xmlEscape(category.title) + '</text>');
+    svg.push('<text x="68" y="137" font-family="Arial, Helvetica, sans-serif" font-size="27" font-weight="700" fill="' + category.accent + '">' +
       recipes.length + ' COLEÇÕES  ·  ' + xmlEscape(category.crateLabel) + '  ·  ' + xmlEscape(category.crateValue) + '</text>');
-    svg.push('<text x="68" y="183" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#aeb6c4">Itens lado a lado · quantidades · valor dos itens · crate · ganho</text>');
+    svg.push('<text x="68" y="175" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#c6ced9">Todos os itens e quantidades · valores por conjunto</text>');
 
     for (let index = 0; index < recipes.length; index += 1) {
       const recipe = recipes[index];
@@ -1441,45 +1442,53 @@ async function publishTdccMetaForgeGuides(guild) {
       const row = Math.floor(index / 2);
       const x = margin + column * (cardWidth + gapX);
       const y = headerHeight + row * (cardHeight + gapY);
-      svg.push('<rect x="' + x + '" y="' + y + '" width="' + cardWidth + '" height="' + cardHeight + '" rx="22" fill="#151922" stroke="#303846" stroke-width="2"/>');
+      svg.push('<rect x="' + x + '" y="' + y + '" width="' + cardWidth + '" height="' + cardHeight + '" rx="22" fill="#151922" stroke="#394252" stroke-width="2"/>');
       svg.push('<rect x="' + x + '" y="' + y + '" width="9" height="' + cardHeight + '" rx="4" fill="' + category.accent + '"/>');
-      svg.push('<text x="' + (x + 30) + '" y="' + (y + 40) + '" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="' + category.accent + '">COLEÇÃO ' + String(index + 1).padStart(2, '0') + '</text>');
+      svg.push('<text x="' + (x + 30) + '" y="' + (y + 43) + '" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="800" fill="' + category.accent + '">COLEÇÃO ' + String(index + 1).padStart(2, '0') + '</text>');
 
       const innerX = x + 24;
       const innerWidth = cardWidth - 48;
       const cellWidth = innerWidth / recipe.i.length;
-      const imageSize = recipe.i.length === 4 ? 94 : 104;
+      const imageSize = recipe.i.length === 4 ? 112 : 132;
+      const iconY = y + 64;
       for (let itemIndex = 0; itemIndex < recipe.i.length; itemIndex += 1) {
         const item = recipe.i[itemIndex];
         const cellX = innerX + itemIndex * cellWidth;
         const iconX = cellX + (cellWidth - imageSize) / 2;
-        const iconY = y + 58;
+        svg.push('<rect x="' + iconX + '" y="' + iconY + '" width="' + imageSize + '" height="' + imageSize + '" rx="15" fill="#222936" stroke="#596579" stroke-width="2"/>');
         const buffer = visualAssetCache.get('item:' + item[2]);
         if (!buffer) throw new Error('Missing cached image for ' + item[0]);
-        svg.push('<rect x="' + iconX + '" y="' + iconY + '" width="' + imageSize + '" height="' + imageSize + '" rx="13" fill="#222936" stroke="#4b5565" stroke-width="1.5"/>');
-        svg.push('<image href="data:image/webp;base64,' + buffer.toString('base64') + '" x="' + (iconX + 6) + '" y="' + (iconY + 6) + '" width="' + (imageSize - 12) + '" height="' + (imageSize - 12) + '" preserveAspectRatio="xMidYMid meet"/>');
+        const resizedIcon = await sharp(buffer).resize(imageSize - 12, imageSize - 12, {
+          fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 }
+        }).png().toBuffer();
+        overlays.push({
+          input: resizedIcon,
+          left: Math.round(iconX + 6),
+          top: Math.round(iconY + 6)
+        });
         const label = item[0] + (item[1] !== '×1' ? ' ' + item[1] : '');
-        svg.push(svgTextLines(label, cellX + cellWidth / 2, y + 184, recipe.i.length === 4 ? 17 : 22, 17, '#e1e6ef', 600, 'middle'));
+        svg.push(svgTextLines(label, cellX + cellWidth / 2, y + 220, recipe.i.length === 4 ? 15 : 23, 19, '#f1f4f9', 700, 'middle'));
       }
 
-      svg.push('<line x1="' + (x + 24) + '" y1="' + (y + 270) + '" x2="' + (x + cardWidth - 24) + '" y2="' + (y + 270) + '" stroke="#303846" stroke-width="2"/>');
+      svg.push('<line x1="' + (x + 24) + '" y1="' + (y + 282) + '" x2="' + (x + cardWidth - 24) + '" y2="' + (y + 282) + '" stroke="#394252" stroke-width="2"/>');
       const stats = [
-        { label: 'ITENS VENDIDOS', value: recipe.v, color: '#e5e9f1' },
+        { label: 'VALOR DOS ITENS', value: recipe.v, color: '#e5e9f1' },
         { label: 'VALOR DA CRATE', value: recipe.c, color: '#e5e9f1' },
         { label: 'GANHO', value: recipe.g, color: '#ff9b50' }
       ];
       const statWidth = (cardWidth - 48) / 3;
       stats.forEach((stat, statIndex) => {
         const sx = x + 24 + statIndex * statWidth + statWidth / 2;
-        svg.push('<text x="' + sx + '" y="' + (y + 313) + '" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="600" fill="#9ca6b7">' + stat.label + '</text>');
-        svg.push('<text x="' + sx + '" y="' + (y + 358) + '" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="800" fill="' + stat.color + '">' + xmlEscape(stat.value) + '</text>');
+        svg.push('<text x="' + sx + '" y="' + (y + 337) + '" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#aeb8c8">' + stat.label + '</text>');
+        svg.push('<text x="' + sx + '" y="' + (y + 385) + '" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="900" fill="' + stat.color + '">' + xmlEscape(stat.value) + '</text>');
       });
     }
-    svg.push('<text x="' + (width / 2) + '" y="' + (height - 20) + '" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" fill="#8f99a9">TDCC · Imagens originais e dados: MetaForge.app</text>');
+    svg.push('<text x="' + (width / 2) + '" y="' + (height - 20) + '" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#aeb6c4">TDCC · Imagens originais e dados: MetaForge.app</text>');
     svg.push('</svg>');
     const cacheFile = '/app/data/tdcc-' + category.key + '-collections-' + visualVersion + '.png';
     if (fs.existsSync(cacheFile)) return fs.readFileSync(cacheFile);
-    const image = await sharp(Buffer.from(svg.join(''))).png({ compressionLevel: 9 }).toBuffer();
+    const base = Buffer.from(svg.join(''));
+    const image = await sharp(base).composite(overlays).png({ compressionLevel: 9 }).toBuffer();
     fs.writeFileSync(cacheFile, image);
     return image;
   }
@@ -1518,6 +1527,7 @@ async function publishTdccMetaForgeGuides(guild) {
       { name:'PURPLE FUSE', color:'#b04be8' },
       { name:'GOLD FUSE', color:'#f4bd38' }
     ];
+    const overlays = [];
     const height = headerHeight + 5 * cardHeight + 4 * gapY + 58;
     const svg = [];
     svg.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '">');
@@ -1529,7 +1539,11 @@ async function publishTdccMetaForgeGuides(guild) {
     decoders.forEach((decoder, index) => {
       const x = 70 + index * 560;
       svg.push('<rect x="' + x + '" y="218" width="510" height="90" rx="18" fill="#202631" stroke="' + decoder.color + '" stroke-width="2"/>');
-      svg.push('<image href="data:image/webp;base64,' + decoder.image.toString('base64') + '" x="' + (x + 18) + '" y="226" width="74" height="74" preserveAspectRatio="xMidYMid meet"/>');
+      overlays.push({
+        input: sharp(decoder.image).resize(74, 74, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer(),
+        left: x + 18,
+        top: 226
+      });
       svg.push('<text x="' + (x + 112) + '" y="254" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="800" fill="' + decoder.color + '">' + decoder.name + '</text>');
       svg.push('<text x="' + (x + 112) + '" y="284" font-family="Arial, Helvetica, sans-serif" font-size="17" fill="#c6ced9">' + decoder.desc + '</text>');
     });
@@ -1562,10 +1576,14 @@ async function publishTdccMetaForgeGuides(guild) {
     svg.push('</svg>');
     const cacheFile = '/app/data/tdcc-decoders-cheatsheet-' + visualVersion + '.png';
     if (fs.existsSync(cacheFile)) return fs.readFileSync(cacheFile);
-    const image = await sharp(Buffer.from(svg.join(''))).png({ compressionLevel: 9 }).toBuffer();
+    const decoderOverlays = await Promise.all(overlays.map(async item => ({
+      ...item, input: await item.input
+    })));
+    const image = await sharp(Buffer.from(svg.join(''))).composite(decoderOverlays).png({ compressionLevel: 9 }).toBuffer();
     fs.writeFileSync(cacheFile, image);
     return image;
   }
+
 
   if (getBotSetting('tdcc_visual_guides_version') !== visualVersion) {
     try {
