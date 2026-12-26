@@ -1402,13 +1402,42 @@ async function expireDueRaidSession(guild) {
     if (!session?.planned_end_at || new Date(session.planned_end_at).getTime() > Date.now()) return false;
     const now = new Date().toISOString();
     const openRaids = db.prepare("SELECT id FROM raids WHERE session_id=? AND status='open'").all(session.id);
+    const nextServer = getBotSetting('next_game_server');
+    let nextDetails = null;
+    try { nextDetails = JSON.parse(getBotSetting('next_game_server_details') || 'null'); } catch {}
+
+    // If a next server has been selected and its RobVault listing has a validity window,
+    // rotate the active session at the current wipe's planned end. The previous session
+    // remains in raid_sessions as history; participants are carried into the new session.
+    if (nextServer && nextDetails?.onlineUntil) {
+      const newWipeTitle = [nextServer, nextDetails.region, nextDetails.type].filter(Boolean).join(' · ').slice(0, 100);
+      const newWipeId = createWipe(newWipeTitle, now, 7, 'system:auto-rotation');
+      const newWipe = getWipe(newWipeId);
+      db.prepare("UPDATE raid_sessions SET status='ended',ended_at=? WHERE id=? AND status='active'").run(now, session.id);
+      db.prepare("UPDATE raids SET status='resolved',resolved_at=?,resolved_by='system:scheduled-rotation' WHERE session_id=? AND status='open'").run(now, session.id);
+      const newEnd = new Date(Date.now() + 7 * 86400000).toISOString();
+      const inserted = db.prepare("INSERT INTO raid_sessions(server,wipe_id,started_by,started_at,planned_end_at,status) VALUES(?,?,?,?,?,'active')")
+        .run(nextServer, newWipeId, 'system:auto-rotation', now, newEnd);
+      const newSessionId = Number(inserted.lastInsertRowid);
+      db.prepare("INSERT OR IGNORE INTO raid_session_members(session_id,user_id,username,district,settlement_no,tier,coord_x,coord_y,joined_at) SELECT ?,user_id,username,district,settlement_no,tier,coord_x,coord_y,? FROM raid_session_members WHERE session_id=?")
+        .run(newSessionId, now, session.id);
+      db.prepare("DELETE FROM bot_settings WHERE key IN ('next_game_server','next_game_server_updated_by','next_game_server_updated_at','next_game_server_details','robvault_last_selection_undo','robvault_last_selection_undo_by','robvault_last_selection_undo_message')").run();
+      for (const raid of openRaids) await refreshRaidMessage(raid.id);
+      await syncRaidResponseMembers(guild);
+      await ensureTdccRooms(guild);
+      await ensureRaidPanel(guild);
+      await refreshServerInfoPanels(guild);
+      console.log('Automatic server rotation: ' + session.server + ' -> ' + nextServer + '; new wipe #' + newWipeId + ', session #' + newSessionId + '.');
+      return true;
+    }
+
     db.prepare("UPDATE raid_sessions SET status='ended',ended_at=? WHERE id=? AND status='active'").run(now, session.id);
     db.prepare("UPDATE raids SET status='resolved',resolved_at=?,resolved_by='system:scheduled-end' WHERE session_id=? AND status='open'").run(now, session.id);
     for (const raid of openRaids) await refreshRaidMessage(raid.id);
     await syncRaidResponseMembers(guild);
     await ensureRaidPanel(guild);
     await refreshServerInfoPanels(guild);
-    console.log('Current game session #' + session.id + ' on server ' + session.server + ' ended automatically at its planned end time.');
+    console.log('Current game session #' + session.id + ' on server ' + session.server + ' ended automatically at its planned end time. No valid next server was selected; admin action required.');
     return true;
   } finally {
     sessionExpiryCheckRunning = false;
