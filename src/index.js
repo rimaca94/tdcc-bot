@@ -1350,6 +1350,31 @@ async function ensureTdccFaq(guild) {
       await legacyMessage.delete().catch(() => {});
     }
   }
+  // Publish the requested TDCC-specific know-how guide in its dedicated room.
+  const knowHowRoom = guild.channels.cache.find(ch =>
+    ch.type === ChannelType.GuildText && clean(ch.name) === 'knowhowdiscord'
+  );
+  if (knowHowRoom && !getBotSetting('tdcc_faq_knowhow_message_id')) {
+    const guideEmbeds = [
+      new EmbedBuilder().setColor(0x16A6B8).setTitle('🎮 TDCC — KNOW-HOW')
+        .setDescription('**Conhece as funcionalidades especiais do nosso servidor.**\nEste guia explica para que servem as salas e como participar nas funcionalidades próprias do TDCC.')
+        .addFields(
+          { name: '01 · SERVIDORES', value: '**#🎮・servers / RobVault**\nCatálogo automático de servidores disponíveis, atualizado pelo RobVault. Consulta as opções e as respetivas informações.\n\n**#🟢・server-atual**\nMostra o servidor em que o TDCC está atualmente a jogar, incluindo o wipe e as datas de início e fim.\n\n**#⏭️・proximo-server**\nApresenta o servidor escolhido para o próximo wipe. Consulta aqui o destino seguinte.', inline: false },
+          { name: '02 · CONFLICT', value: 'A categoria **Conflict** reúne as salas operacionais e de voz utilizadas durante o wipe. O acesso é atribuído aos participantes confirmados quando a sessão de jogo é iniciada.\n\n**#🟩・conflict-claim**\nSala dedicada à componente operacional de Conflict.', inline: false }
+        )
+        .setFooter({ text: 'TDCC · Manual das funcionalidades da comunidade' }),
+      new EmbedBuilder().setColor(0xD6A83B).setTitle('03 · RAID RESPONSE')
+        .setDescription('**#🚨・raid-alertas**\nSe a tua base estiver a ser atacada, podes abrir um alerta para notificar os restantes membros.\n\nOs membros podem responder: **I can help** para indicar disponibilidade ou **Can’t help** para indicar que não conseguem ajudar. Quando a situação terminar, o alerta pode ser marcado como resolvido.\n\nOs alertas estão associados à sessão de jogo. Os membros podem gerir a receção de notificações através das opções de Raid Response do bot.')
+        .addFields(
+          { name: '04 · INSCRIÇÕES E PARTICIPAÇÃO', value: '**Painel de inscrições**\nPermite indicar disponibilidade para o wipe: Sim, Talvez ou Não.\n\n**Lista de participantes**\nPermite consultar os membros confirmados e a respetiva disponibilidade.\n\n**Wipe Participant**\nCargo atribuído aos participantes confirmados na sessão ativa, utilizado para controlar o acesso à categoria Conflict.', inline: false },
+          { name: '05 · ENTRADA NA COMUNIDADE', value: '**#📝・candidatura**\nCanal onde os novos membros preenchem o formulário de entrada no TDCC.\n\n**#🛬・chegadas**\nÁrea de análise das candidaturas e aprovação de novos membros pela administração. Após aprovação, são atribuídos os cargos e acessos correspondentes.', inline: false }
+        )
+        .setFooter({ text: 'TDCC · Play together. Fight together.' })
+    ];
+    const guideMessage = await knowHowRoom.send({ embeds: guideEmbeds, allowedMentions: { parse: [] } });
+    setBotSetting('tdcc_faq_knowhow_message_id', guideMessage.id);
+    await guideMessage.pin('Guia Know-how TDCC');
+  }
   console.log('TDCC FAQ category ready: ' + category.name + ' (' + rooms.length + ' empty rooms).');
 }
 
