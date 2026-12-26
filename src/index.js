@@ -1346,6 +1346,35 @@ async function ensureTdccFaq(guild) {
     }
   }
 
+  // Publish the community rules once, with a direct channel mention to Conflict Claim.
+  const rulesRoom = guild.channels.cache.find(ch =>
+    ch.type === ChannelType.GuildText && clean(ch.name) === 'regras'
+  );
+  const conflictClaimRoom = guild.channels.cache.find(ch =>
+    ch.type === ChannelType.GuildText && clean(ch.name) === 'conflictclaim'
+  );
+  if (rulesRoom && conflictClaimRoom && !getBotSetting('tdcc_faq_rules_message_id')) {
+    const rulesMessage = await rulesRoom.send({
+      content:
+        '# 📜 Regras da Comunidade TDCC\n\n' +
+        'Para garantir uma comunidade organizada, respeitosa e funcional, todos os membros devem cumprir as seguintes regras:\n\n' +
+        '**1. Respeito pela hierarquia**\n' +
+        '- Respeitar a hierarquia e as funções de cada membro.\n' +
+        '- As decisões e orientações de quem manda devem ser acatadas.\n\n' +
+        '**2. Organização das Claims**\n' +
+        '- Consultar regularmente a sala <#' + conflictClaimRoom.id + '>.\n' +
+        '- Respeitar a distribuição de membros pelas diferentes claims.\n' +
+        '- Cada membro deve permanecer na claim que lhe foi atribuída, salvo indicação ou autorização de quem coordena.\n\n' +
+        '**3. Respeito entre membros**\n' +
+        '- Manter sempre uma postura respeitosa para com todos os membros.\n' +
+        '- Não serão toleradas atitudes provocatórias, insultos ou conflitos desnecessários.\n\n' +
+        '**O respeito, a organização e o espírito de equipa são fundamentais para o bom funcionamento da TDCC.**',
+      allowedMentions: { parse: [] }
+    });
+    setBotSetting('tdcc_faq_rules_message_id', rulesMessage.id);
+    await rulesMessage.pin('Regras da Comunidade TDCC');
+  }
+
   // Remove the obsolete overview post created by the previous incorrect FAQ layout,
   // but leave its text channel untouched to avoid deleting or repurposing user channels.
   const legacyChannel = guild.channels.cache.find(ch =>
