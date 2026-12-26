@@ -2388,13 +2388,16 @@ async function processRobVaultAnnouncement(message) {
     const embeds = message.embeds || [];
     const sourceEmbed = embeds.find(e => /new server online/i.test([e.title, e.description, e.author?.name].filter(Boolean).join(' ')));
     if (!sourceEmbed) return;
-    const textContent = [sourceEmbed.title, sourceEmbed.description, ...sourceEmbed.fields.map(f => f.name + ' ' + f.value)].filter(Boolean).join('\n');
-    const serverMatch = textContent.match(/Server:\s*`?([^\n`]+)`?/i);
+    const rawTextContent = [sourceEmbed.title, sourceEmbed.description, ...(sourceEmbed.fields || []).map(f => f.name + ' ' + f.value)].filter(Boolean).join('\n');
+    // RobVault formats labels in bold (e.g. **Server:**); remove markdown before parsing.
+    const textContent = rawTextContent.replace(/\*\*/g, '').replace(/`/g, '');
+    const serverMatch = textContent.match(/Server:\s*([^\n]+)/i);
     const titleMatch = textContent.match(/New server online:\s*([^\n]+)/i);
     const untilMatch = textContent.match(/Online until:\s*([^\n]+)/i);
     const openedMatch = textContent.match(/Opened:\s*([^\n]+)/i);
     if (!serverMatch || !titleMatch) return;
-    const serverName = serverMatch[1].trim();
+    const serverName = serverMatch[1].trim().replace(/^\*+|\*+$/g, '').trim();
+    if (!serverName || serverName === '**') return;
     const [region, ...typeParts] = titleMatch[1].split(/[·•]/).map(x => x.trim());
     const details = {
       server: serverName,
@@ -2408,7 +2411,11 @@ async function processRobVaultAnnouncement(message) {
     };
     const seenKey = 'robvault_seen_' + message.id;
     const seenStatus = getBotSetting(seenKey);
-    if (seenStatus === '1' || seenStatus === 'processing') return;
+    const previousDetailsRaw = getBotSetting('robvault_server_' + message.id);
+    let previousDetails = null;
+    try { previousDetails = previousDetailsRaw ? JSON.parse(previousDetailsRaw) : null; } catch {}
+    const previousParseWasBroken = !previousDetails?.server || previousDetails.server === '**';
+    if ((seenStatus === '1' && !previousParseWasBroken) || seenStatus === 'processing') return;
 
     // Claim this RobVault post synchronously before any network await. This prevents
     // MessageCreate and startup catch-up from publishing duplicate buttons concurrently.
