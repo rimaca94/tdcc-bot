@@ -3519,6 +3519,17 @@ client.once(Events.ClientReady, async c => {
       }
     }
 
+    // Refresh the current/next server embeds immediately after startup session recovery.
+    // This keeps the visible Discord panel in sync before slower member/FAQ reconciliation.
+    try {
+      if (getActiveRaidSession()?.server === '5370') {
+        await refreshServerInfoPanels(guild);
+        console.log('Server info panels refreshed early after initializing current server 5370.');
+      }
+    } catch (panelRefreshError) {
+      console.error('Early server info panel refresh failed:', panelRefreshError.message);
+    }
+
     const legacyOpenRaids = db.prepare("SELECT id FROM raids WHERE status='open' AND session_id IS NULL").all();
     if (legacyOpenRaids.length) {
       const now = new Date().toISOString();
