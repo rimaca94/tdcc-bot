@@ -3549,6 +3549,58 @@ client.once(Events.ClientReady, async c => {
             console.log('Restored the latest reverted RobVault selection button for ' + revertedDetails.server + '.');
           }
         }
+
+        // Apply the user's explicit request to make EU 6030 Los Rocas the next server.
+        // This is a one-time update and does not alter the active/current server.
+        const requestedServer = 'EU 6030 Los Rocas';
+        if (getBotSetting('robvault_6030_auto_selection_done') !== '1' &&
+            getBotSetting('next_game_server') !== requestedServer) {
+          let targetOption = null;
+          let targetDetails = null;
+          let targetSourceId = null;
+          for (const candidate of recentRobVaultMessages.values()) {
+            if (candidate.author?.id !== client.user.id) continue;
+            const component = candidate.components?.flatMap(row => row.components || [])
+              .find(item => item.customId?.startsWith('tdcc_robvault_select_'));
+            if (!component) continue;
+            const candidateSourceId = component.customId.slice('tdcc_robvault_select_'.length);
+            let details = null;
+            try { details = JSON.parse(getBotSetting('robvault_server_' + candidateSourceId) || 'null'); } catch {}
+            if (details?.server === requestedServer) {
+              targetOption = candidate;
+              targetDetails = details;
+              targetSourceId = candidateSourceId;
+              break;
+            }
+          }
+          if (targetOption && targetDetails && targetSourceId) {
+            const previous = {
+              server: getBotSetting('next_game_server'),
+              details: getBotSetting('next_game_server_details'),
+              updatedBy: getBotSetting('next_game_server_updated_by'),
+              updatedAt: getBotSetting('next_game_server_updated_at')
+            };
+            const now = new Date().toISOString();
+            setBotSetting('robvault_last_selection_undo', JSON.stringify(previous));
+            setBotSetting('robvault_last_selection_undo_message', targetOption.id);
+            setBotSetting('next_game_server', targetDetails.server);
+            setBotSetting('next_game_server_details', JSON.stringify(targetDetails));
+            db.prepare("DELETE FROM bot_settings WHERE key='next_game_server_updated_by'").run();
+            setBotSetting('next_game_server_updated_at', now);
+            const selectedRow = new ActionRowBuilder().addComponents(
+              new ButtonBuilder().setCustomId('tdcc_robvault_select_' + targetSourceId)
+                .setLabel('Selecionar este wipe').setEmoji('⏭️').setStyle(ButtonStyle.Primary).setDisabled(true),
+              new ButtonBuilder().setCustomId('tdcc_robvault_revert')
+                .setLabel('Reverter última seleção').setEmoji('↩️').setStyle(ButtonStyle.Secondary)
+            );
+            await targetOption.edit({ components: [selectedRow] });
+            await refreshServerInfoPanels(guild);
+            setBotSetting('robvault_6030_auto_selection_done', '1');
+            console.log('Explicit user request applied: next server set to ' + targetDetails.server + '; current server unchanged.');
+          } else {
+            console.warn('Requested EU 6030 Los Rocas selection could not be applied: matching RobVault option not found in recent messages.');
+          }
+        }
       }
     } else {
       console.warn('RobVault catch-up skipped: #servers channel not found.');
