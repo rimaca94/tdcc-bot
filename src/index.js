@@ -1165,14 +1165,14 @@ function serverInfoEmbed(kind) {
     const session = getActiveRaidSession();
     if (!session) {
       return new EmbedBuilder().setColor(0x65727C).setTitle('🟢 SERVER ATUAL')
-        .setDescription('**Não existe um server atual ativo.**\\nA Líder/Officer deve iniciar a sessão com `/raid-session-start`.')
+        .setDescription('**Não existe um server atual ativo.**\nA Líder/Officer deve iniciar a sessão com `/raid-session-start`.')
         .setFooter({ text: 'TDCC · Informação atualizada automaticamente' });
     }
     return new EmbedBuilder().setColor(0x16A6B8).setTitle('🟢 SERVER ATUAL')
-      .setDescription('**Server:** `' + session.server + '`\\n**Wipe:** ' + (session.wipe_title || ('#' + session.wipe_id)) +
-        '\\n**Iniciado em:** ' + formatRaidDate(session.started_at) +
-        (session.planned_end_at ? '\\n**Termina em:** ' + formatRaidDate(session.planned_end_at) : '') +
-        '\\n**Definido por:** <@' + session.started_by + '>')
+      .setDescription('**Server:** `' + session.server + '`\n**Wipe:** ' + (session.wipe_title || ('#' + session.wipe_id)) +
+        '\n**Iniciado em:** ' + formatRaidDate(session.started_at) +
+        (session.planned_end_at ? '\n**Termina em:** ' + formatRaidDate(session.planned_end_at) : '') +
+        '\n**Definido por:** <@' + session.started_by + '>')
       .setFooter({ text: 'TDCC · Atualizado automaticamente quando a sessão atual é iniciada ou terminada' });
   }
   const nextServer = getBotSetting('next_game_server');
@@ -1185,12 +1185,12 @@ function serverInfoEmbed(kind) {
   return new EmbedBuilder().setColor(nextServer ? 0xD99B43 : 0x65727C).setTitle('⏭️ PRÓXIMO SERVER')
     .setDescription(nextServer
       ? '**Próximo server previsto:** `' + nextServer + '`' +
-        (nextDetails ? '\\n**Região:** ' + (nextDetails.region || '—') + '\\n**Tipo:** ' + (nextDetails.type || '—') +
-          (nextDetails.onlineUntil ? '\\n**Online até:** ' + nextDetails.onlineUntil : '') +
-          (nextDetails.opened ? '\\n**Aberto:** ' + nextDetails.opened : '') : '') +
-        '\\n**Atualizado em:** ' + (updatedAt ? formatRaidDate(updatedAt) : '—') +
-        (updatedBy ? '\\n**Definido por:** <@' + updatedBy + '>' : '')
-      : '**Ainda não foi definido um próximo server.**\\nUm Líder/Officer pode atualizá-lo com `/server-next`.')
+        (nextDetails ? '\n**Região:** ' + (nextDetails.region || '—') + '\n**Tipo:** ' + (nextDetails.type || '—') +
+          (nextDetails.onlineUntil ? '\n**Online até:** ' + nextDetails.onlineUntil : '') +
+          (nextDetails.opened ? '\n**Aberto:** ' + nextDetails.opened : '') : '') +
+        '\n**Atualizado em:** ' + (updatedAt ? formatRaidDate(updatedAt) : '—') +
+        (updatedBy ? '\n**Definido por:** <@' + updatedBy + '>' : '')
+      : '**Ainda não foi definido um próximo server.**\nUm Líder/Officer pode atualizá-lo com `/server-next`.')
     .setFooter({ text: 'TDCC · Informação atualizada automaticamente' });
 }
 async function upsertServerInfoMessage(channel, messageSettingKey, embed) {
