@@ -3489,6 +3489,36 @@ client.once(Events.ClientReady, async c => {
     await ensureGuildRoles();
     const guild = await client.guilds.fetch(DISCORD_GUILD_ID);
     await enforceInvitePolicy(guild);
+
+    // One-time session initialization explicitly requested by the user:
+    // current server EU 5370, linked to the latest open wipe, ending 2026-12-27 23:59 UTC.
+    const manualCurrentSessionKey = 'tdcc_manual_current_session_5370_initialized';
+    if (getBotSetting(manualCurrentSessionKey) !== '1' && !getActiveRaidSession()) {
+      const currentWipe = latestWipe();
+      const plannedEnd = new Date('2026-12-27T23:59:00Z');
+      if (currentWipe && plannedEnd.getTime() > Date.now()) {
+        const startedAt = new Date().toISOString();
+        const inserted = db.prepare(
+          "INSERT INTO raid_sessions(server,wipe_id,started_by,started_at,planned_end_at,status) VALUES(?,?,?,?,?,'active')"
+        ).run('5370', currentWipe.id, 'system:user-request', startedAt, plannedEnd.toISOString());
+        const sessionId = Number(inserted.lastInsertRowid);
+        try {
+          const imported = syncRaidSessionMembersFromWipe(sessionId, currentWipe.id);
+          setBotSetting(manualCurrentSessionKey, '1');
+          console.log('User-requested current session initialized: server 5370; wipe #' +
+            currentWipe.id + ' (' + currentWipe.title + '); imported confirmed participants: ' +
+            imported + '; planned end: ' + plannedEnd.toISOString() + '.');
+        } catch (sessionSyncError) {
+          db.prepare("UPDATE raid_sessions SET status='ended',ended_at=? WHERE id=? AND status='active'")
+            .run(new Date().toISOString(), sessionId);
+          console.error('Could not initialize requested server 5370 session; partial session was closed: ' +
+            sessionSyncError.message);
+        }
+      } else {
+        console.warn('Requested server 5370 session was not initialized: no open wipe was found or the requested end time has passed.');
+      }
+    }
+
     const legacyOpenRaids = db.prepare("SELECT id FROM raids WHERE status='open' AND session_id IS NULL").all();
     if (legacyOpenRaids.length) {
       const now = new Date().toISOString();
