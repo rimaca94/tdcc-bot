@@ -3521,6 +3521,34 @@ client.once(Events.ClientReady, async c => {
         for (const oldMessage of [...recentRobVaultMessages.values()].reverse()) {
           await processRobVaultAnnouncement(oldMessage);
         }
+
+        // Recover the latest option disabled by an already-completed undo.
+        const latestRevertedOption = [...recentRobVaultMessages.values()]
+          .filter(message => message.author.id === client.user.id &&
+            message.components?.some(row => row.components?.some(component =>
+              component.customId?.startsWith('tdcc_robvault_select_') &&
+              component.label === 'Seleção revertida'
+            )))
+          .sort((a, b) => b.createdTimestamp - a.createdTimestamp)[0];
+        if (latestRevertedOption) {
+          const selectComponent = latestRevertedOption.components
+            .flatMap(row => row.components || [])
+            .find(component => component.customId?.startsWith('tdcc_robvault_select_'));
+          const sourceId = selectComponent?.customId?.slice('tdcc_robvault_select_'.length);
+          let revertedDetails = null;
+          try { revertedDetails = JSON.parse(getBotSetting('robvault_server_' + sourceId) || 'null'); } catch {}
+          const currentNextServer = getBotSetting('next_game_server');
+          if (sourceId && revertedDetails && currentNextServer !== revertedDetails.server) {
+            const restoredRow = new ActionRowBuilder().addComponents(
+              new ButtonBuilder().setCustomId('tdcc_robvault_select_' + sourceId)
+                .setLabel('Selecionar este wipe').setEmoji('⏭️').setStyle(ButtonStyle.Primary)
+            );
+            await latestRevertedOption.edit({ components: [restoredRow] }).catch(error =>
+              console.error('Could not restore latest reverted RobVault option at startup:', error)
+            );
+            console.log('Restored the latest reverted RobVault selection button for ' + revertedDetails.server + '.');
+          }
+        }
       }
     } else {
       console.warn('RobVault catch-up skipped: #servers channel not found.');
