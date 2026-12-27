@@ -3508,6 +3508,71 @@ client.once(Events.ClientReady, async c => {
     await syncRaidResponseMembers(guild, guildMembers);
     await ensureTdccRooms(guild);
     await guild.channels.fetch();
+
+    // Apply the explicit EU 6030 request early, before optional MetaForge guide publishing.
+    try {
+      const selectionChannel = guild.channels.cache.find(ch =>
+        ch.type === ChannelType.GuildText &&
+        ['servers', 'server'].includes(normalizeChannelName(ch.name).replace(/[^a-z0-9]/g, ''))
+      );
+      const selectionMessages = selectionChannel
+        ? await selectionChannel.messages.fetch({ limit: 100 })
+        : null;
+      let targetOption = null;
+      let targetDetails = null;
+      let targetSourceId = null;
+      if (selectionMessages) {
+        for (const candidate of selectionMessages.values()) {
+          if (candidate.author?.id !== client.user.id) continue;
+          const component = candidate.components?.flatMap(row => row.components || [])
+            .find(item => item.customId?.startsWith('tdcc_robvault_select_'));
+          if (!component) continue;
+          const candidateSourceId = component.customId.slice('tdcc_robvault_select_'.length);
+          let details = null;
+          try { details = JSON.parse(getBotSetting('robvault_server_' + candidateSourceId) || 'null'); } catch {}
+          if (details?.server === 'EU 6030 Los Rocas') {
+            targetOption = candidate;
+            targetDetails = details;
+            targetSourceId = candidateSourceId;
+            break;
+          }
+        }
+      }
+      if (targetOption && targetDetails && targetSourceId &&
+          getBotSetting('next_game_server') !== targetDetails.server) {
+        const previous = {
+          server: getBotSetting('next_game_server'),
+          details: getBotSetting('next_game_server_details'),
+          updatedBy: getBotSetting('next_game_server_updated_by'),
+          updatedAt: getBotSetting('next_game_server_updated_at')
+        };
+        const now = new Date().toISOString();
+        setBotSetting('robvault_last_selection_undo', JSON.stringify(previous));
+        setBotSetting('robvault_last_selection_undo_message', targetOption.id);
+        setBotSetting('next_game_server', targetDetails.server);
+        setBotSetting('next_game_server_details', JSON.stringify(targetDetails));
+        db.prepare("DELETE FROM bot_settings WHERE key='next_game_server_updated_by'").run();
+        setBotSetting('next_game_server_updated_at', now);
+        const selectedRow = new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('tdcc_robvault_select_' + targetSourceId)
+            .setLabel('Selecionar este wipe').setEmoji('⏭️').setStyle(ButtonStyle.Primary).setDisabled(true),
+          new ButtonBuilder().setCustomId('tdcc_robvault_revert')
+            .setLabel('Reverter última seleção').setEmoji('↩️').setStyle(ButtonStyle.Secondary)
+        );
+        await targetOption.edit({ components: [selectedRow] });
+        await refreshServerInfoPanels(guild);
+        setBotSetting('robvault_6030_auto_selection_done', '1');
+        console.log('Explicit user request applied early: next server set to ' + targetDetails.server + '; current server unchanged.');
+      } else if (getBotSetting('next_game_server') === 'EU 6030 Los Rocas') {
+        setBotSetting('robvault_6030_auto_selection_done', '1');
+        console.log('Explicit EU 6030 next-server selection was already applied.');
+      } else {
+        console.warn('Could not apply explicit EU 6030 selection early: matching RobVault option was not found.');
+      }
+    } catch (selectionError) {
+      console.error('Could not apply explicit EU 6030 selection during startup:', selectionError);
+    }
+
     await publishTdccMetaForgeGuides(guild);
     await ensureTdccFaq(guild);
     // Catch up on the latest RobVault post(s), including posts made before this deploy.
