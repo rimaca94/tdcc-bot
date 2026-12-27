@@ -1196,14 +1196,30 @@ function serverInfoEmbed(kind) {
 async function upsertServerInfoMessage(channel, messageSettingKey, embed) {
   let message = null;
   const savedId = getBotSetting(messageSettingKey);
-  if (savedId) message = await channel.messages.fetch(savedId).catch(() => null);
+
+  // Bypass discord.js cache so a deleted panel is not mistaken for a live message.
+  if (savedId) {
+    message = await channel.messages.fetch(savedId, { cache: false, force: true }).catch(() => null);
+  }
   if (!message) {
-    const recent = await channel.messages.fetch({ limit: 30 }).catch(() => null);
+    const recent = await channel.messages.fetch({ limit: 30, cache: false }).catch(() => null);
     message = recent?.find(item => item.author.id === client.user.id &&
       item.embeds.some(existing => ['🟢 SERVER ATUAL', '⏭️ PRÓXIMO SERVER'].includes(existing.title))) || null;
   }
-  if (message) await message.edit({ embeds: [embed], components: [] });
-  else message = await channel.send({ embeds: [embed] });
+
+  if (message) {
+    try {
+      await message.edit({ embeds: [embed], components: [] });
+    } catch (error) {
+      // A stale saved message ID must not break RobVault selection or panel refresh.
+      if (Number(error?.code) !== 10008) throw error;
+      console.warn('Server info panel message no longer exists in #' + channel.name + '; creating a replacement.');
+      message = await channel.send({ embeds: [embed] });
+    }
+  } else {
+    message = await channel.send({ embeds: [embed] });
+  }
+
   setBotSetting(messageSettingKey, message.id);
   if (!message.pinned) await message.pin('Keep TDCC server information visible and up to date').catch(() => {});
   return message;
