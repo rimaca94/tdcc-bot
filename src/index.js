@@ -3100,11 +3100,18 @@ client.on(Events.InteractionCreate, async i => {
       const sourceId = i.message.components?.[0]?.components?.find(component =>
         component.customId?.startsWith('tdcc_robvault_select_')
       )?.customId?.slice('tdcc_robvault_select_'.length);
-      const disabledRow = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('tdcc_robvault_select_' + (sourceId || 'reverted'))
-          .setLabel('Seleção revertida').setEmoji('↩️').setStyle(ButtonStyle.Secondary).setDisabled(true)
-      );
-      await i.message.edit({ components: [disabledRow] }).catch(() => {});
+      // Reverting a selection must make the original RobVault option selectable again.
+      if (sourceId) {
+        const reselectRow = new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('tdcc_robvault_select_' + sourceId)
+            .setLabel('Selecionar este wipe').setEmoji('⏭️').setStyle(ButtonStyle.Primary)
+        );
+        await i.message.edit({ components: [reselectRow] }).catch(error =>
+          console.error('Could not restore RobVault selection button after revert:', error)
+        );
+      } else {
+        await i.message.edit({ components: [] }).catch(() => {});
+      }
       return i.reply({ ephemeral: true, content: previous.server
         ? '↩️ Seleção revertida. O próximo servidor voltou a ser **' + previous.server + '**. O servidor atual não foi alterado.'
         : '↩️ Seleção revertida. Não havia próximo servidor antes desta escolha, por isso o painel foi limpo. O servidor atual não foi alterado.'
